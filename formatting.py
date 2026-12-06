@@ -10,7 +10,7 @@ import re
 import markup
 
 APP_NAME = "CCA"  # Claude Code Acessível
-VERSION = "2026.11.27.0"  # ano.mês.dia.dígito, como o TeleZapp; igual à release e ao CHANGELOG.md
+VERSION = "2026.12.06.0"  # ano.mês.dia.dígito, como o TeleZapp; igual à release e ao CHANGELOG.md
 ITEM_MAX_CHARS = 4000
 
 # (valor para o SDK, rótulo no menu). Valor vazio = padrão do Claude Code.
@@ -377,6 +377,8 @@ def tool_action(name, tool_input):
     if label is None:
         if name.startswith(CHROME_PREFIX):
             return chrome_action(name[len(CHROME_PREFIX):], tool_input)
+        if name.startswith(NAV_PREFIX):
+            return nav_action(name[len(NAV_PREFIX):], tool_input)
         if name.startswith("mcp__"):
             return "Usando conector " + name.split("__")[-1]
         return "Usando " + name
@@ -403,6 +405,28 @@ def tool_action(name, tool_input):
 
 
 CHROME_PREFIX = "mcp__claude-in-chrome__"
+NAV_PREFIX = "mcp__cca_navegador__"
+
+
+def nav_action(tool, tool_input):
+    """Frase em português para as ferramentas do navegador interno do CCA."""
+    tool_input = tool_input or {}
+    if tool == "abrir":
+        url = str(tool_input.get("url") or "")
+        return f"Abrindo no navegador interno {_clip(url, 100)}" if url else "Abrindo página no navegador interno"
+    if tool == "ler_pagina":
+        return "Lendo a página do navegador interno"
+    if tool == "listar_elementos":
+        return "Vendo os botões e campos da página"
+    if tool == "clicar":
+        return f"Clicando no item {tool_input.get('numero')} da página"
+    if tool == "preencher":
+        return f"Preenchendo o item {tool_input.get('numero')} da página"
+    if tool == "rolar":
+        return "Rolando a página"
+    if tool == "pedir_ajuda":
+        return "Pedindo a sua ajuda no navegador: " + _clip(tool_input.get("motivo"), 100)
+    return "Usando o navegador interno"
 
 _CHROME_COMPUTER = {
     "screenshot": "Tirando uma imagem da tela do Chrome",
@@ -490,6 +514,12 @@ def permission_text(name, tool_input):
             text += "\nValor: " + str(tool_input["value"])
         elif tool == "computer" and tool_input.get("text"):
             text += "\nTexto: " + str(tool_input["text"])
+        return text
+    if name.startswith(NAV_PREFIX):
+        tool = name[len(NAV_PREFIX):]
+        text = "Claude quer usar o navegador interno: " + nav_action(tool, tool_input)
+        if tool == "preencher" and tool_input.get("texto") is not None:
+            text += "\nTexto: " + str(tool_input["texto"])
         return text
     detail = json.dumps(tool_input, ensure_ascii=False)
     if len(detail) > 1500:

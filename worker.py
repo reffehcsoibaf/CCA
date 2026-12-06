@@ -23,6 +23,7 @@ from claude_agent_sdk import (
 from claude_agent_sdk.types import PermissionResultAllow, PermissionResultDeny, StreamEvent
 
 import formatting
+import navegador as nav_mod
 
 OTHER = "Outro"
 
@@ -97,9 +98,11 @@ _ERROR_TEXT = {
 
 class AgentWorker:
     def __init__(self, emit, client_factory=ClaudeSDKClient, cli_path=None,
-                 permission_mode="default", model="", effort="", chrome=False):
+                 permission_mode="default", model="", effort="", chrome=False, navegador=None, navegador_ligado=True):
         self._emit = emit
         self._chrome = bool(chrome)
+        self._navegador = navegador   # navegador interno (ou None, desligado)
+        self._navegador_ligado = navegador is not None and bool(navegador_ligado)
         self._factory = client_factory
         self._cli_path = cli_path
         self._permission_mode = permission_mode or "default"
@@ -157,6 +160,9 @@ class AgentWorker:
     def set_chrome(self, enabled):
         return self.submit(self._set_chrome(enabled))
 
+    def set_navegador(self, enabled):
+        return self.submit(self._set_navegador(enabled))
+
     def close(self):
         fut = self.submit(self._disconnect())
         try:
@@ -182,10 +188,18 @@ class AgentWorker:
     async def _ensure_client(self):
         if self._client is not None:
             return
+        system_prompt = {"type": "preset", "preset": "claude_code"}
+        mcp_servers, allowed = {}, []
+        if self._navegador is not None and self._navegador_ligado:
+            system_prompt["append"] = nav_mod.INSTRUCOES
+            mcp_servers[nav_mod.NOME_SERVIDOR] = nav_mod.criar_servidor(self._navegador)
+            allowed = list(nav_mod.LIBERADAS)
         options = ClaudeAgentOptions(
             # Sem isto o SDK abre o Claude Code com instrução de sistema vazia,
             # diferente do aplicativo Claude e do terminal.
-            system_prompt={"type": "preset", "preset": "claude_code"},
+            system_prompt=system_prompt,
+            mcp_servers=mcp_servers,
+            allowed_tools=allowed,
             cwd=self._cwd or None,
             resume=self._session_id,
             resume_session_at=self._resume_at,
@@ -271,6 +285,19 @@ class AgentWorker:
         if enabled == self._chrome:
             return
         self._chrome = enabled
+        if self._client is None:
+            return
+        if self._in_flight:
+            self._restart_after_turn = True
+        else:
+            await self._disconnect()
+
+    async def _set_navegador(self, enabled):
+        # As ferramentas só são lidas quando o Claude Code inicia.
+        enabled = bool(enabled)
+        if enabled == self._navegador_ligado:
+            return
+        self._navegador_ligado = enabled
         if self._client is None:
             return
         if self._in_flight:

@@ -4,6 +4,10 @@ Versões no formato `ano.mês.dia.dígito` (o dígito começa em 0 e sobe se hou
 
 Cada versão é publicada como release no GitHub, sempre marcada como Latest. A tag e o título da release são o próprio número. O número também fica em `VERSION` no `formatting.py` e aparece no título da janela.
 
+## 2026.12.06.0
+
+Navegador interno do CCA. Quando o Claude precisa abrir um site, ele usa uma janela WebView2 (Edge) oculta dentro do próprio app, sem precisar do Chrome aberto nem da extensão. As ferramentas são abrir, ler a página, listar os botões e campos (cada um com um número), clicar, preencher e rolar. Abrir, ler, listar e rolar não pedem permissão; clicar e preencher pedem, como qualquer ação. Os logins ficam guardados numa pasta `navegador` ao lado das configurações. Quando só você pode fazer a etapa (login, senha, captcha, código), o Claude chama `pedir_ajuda`: o app fala o motivo, toca o som de atenção e, depois de um instante, mostra a janela do navegador com o foco na página. Control+Enter ou o botão "Pronto, continuar" devolve o controle ao Claude, e a janela se oculta e o foco volta para a mensagem. Senhas nunca passam pelo Claude. Liga e desliga em Claude, Navegador interno do CCA, e em Configurações; Claude, Mostrar o navegador interno abre a janela para entrar num site antes. A opção do Chrome continua como segunda via.
+
 ## 2026.11.27.0
 
 Compactar a conversa agora tem três modos em Configurações: Desativado, Lembrar e Automático. A caixa com a quantidade de tokens (100, 200, 300 ou 500 mil) só aparece em Lembrar e Automático e fica oculta em Desativado. Em Lembrar, o app avisa ao passar da quantidade, como antes. Em Automático, quando a conversa passa da quantidade e o Claude está parado, o app compacta sozinho, uma vez por estouro. Quem tinha "Nunca" fica em Desativado.

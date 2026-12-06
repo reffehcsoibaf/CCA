@@ -26,6 +26,7 @@ import limits
 import list_edge
 import links
 import markup
+import navegador
 import scheduled
 import sessions
 import subjects
@@ -41,6 +42,7 @@ DEFAULTS = {
     "model": "",
     "effort": "",
     "chrome": False,
+    "navegador": True,
     "sound_attention": True,
     "sound_done": True,
     "sound_list_edge": True,
@@ -421,6 +423,7 @@ class SettingsDialog(wx.Dialog):
         self.refresh.Bind(wx.EVT_BUTTON, lambda e: parent.refresh_models(True, done=self.set_models))
         sizer.Add(self.refresh, 0, wx.ALL, 5)
         self.effort = choice("&Esforço", formatting.EFFORTS, config.get("effort"))
+        self.navegador = check("Navegador &interno do CCA (o Claude abre os sites sem o Chrome)", "navegador")
         self.chrome = check("Na&vegar pelo Chrome (extensão Claude in Chrome)", "chrome")
         self.compact_mode = choice("&Compactar a conversa", formatting.COMPACT_MODES, config.get("compact_mode"))
         self.reminder = choice("&Quantidade de tokens para compactar",
@@ -477,6 +480,7 @@ class SettingsDialog(wx.Dialog):
             "permission_mode": formatting.PERMISSION_MODES[self.mode.GetSelection()][0],
             "model": self.models[self.model.GetSelection()][0],
             "effort": formatting.EFFORTS[self.effort.GetSelection()][0],
+            "navegador": self.navegador.GetValue(),
             "chrome": self.chrome.GetValue(),
             "compact_mode": formatting.COMPACT_MODES[self.compact_mode.GetSelection()][0],
             "compact_reminder": formatting.COMPACT_REMINDERS[self.reminder.GetSelection()][0],
@@ -498,7 +502,12 @@ class MainFrame(wx.Frame):
         self.speaker = feedback.Speaker()
         feedback.ensure_sounds()
         self.last_spoken_state = None
+        self.navegador = navegador.Navegador(
+            os.path.join(os.path.dirname(sessions.config_path()), "navegador"),
+            ao_pedir_ajuda=self.ajuda_pedida, ao_terminar_ajuda=self.ajuda_terminada)
         self.worker = AgentWorker(self._post, cli_path=self.cli,
+                                  navegador=self.navegador,
+                                  navegador_ligado=bool(self.config.get("navegador")),
                                   permission_mode=self.config["permission_mode"],
                                   model=self.config["model"], effort=self.config["effort"],
                                   chrome=bool(self.config.get("chrome")))
@@ -577,6 +586,9 @@ class MainFrame(wx.Frame):
         claude.AppendSeparator()
         self.speech_item = claude.AppendCheckItem(wx.ID_ANY, "&Fala automática\tAlt+S")
         self.speech_item.Check(bool(self.config.get("speak_steps")))
+        self.navegador_item = claude.AppendCheckItem(wx.ID_ANY, "Navegador &interno do CCA")
+        self.navegador_item.Check(bool(self.config.get("navegador")))
+        self.id_mostrar_nav = claude.Append(wx.ID_ANY, "&Mostrar o navegador interno (para entrar num site)").GetId()
         self.chrome_item = claude.AppendCheckItem(wx.ID_ANY, "Na&vegar pelo Chrome (extensão Claude in Chrome)")
         self.chrome_item.Check(bool(self.config.get("chrome")))
         self.id_compact = claude.Append(wx.ID_ANY, "Com&pactar a conversa…\tCtrl+K").GetId()
@@ -607,6 +619,8 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, lambda e: self.open_settings(), id=self.id_settings)
         self.Bind(wx.EVT_MENU, lambda e: self.toggle_speech(), id=self.speech_item.GetId())
         self.Bind(wx.EVT_MENU, lambda e: self.toggle_chrome(), id=self.chrome_item.GetId())
+        self.Bind(wx.EVT_MENU, lambda e: self.toggle_navegador(), id=self.navegador_item.GetId())
+        self.Bind(wx.EVT_MENU, lambda e: self.mostrar_navegador(), id=self.id_mostrar_nav)
 
         panel = wx.Panel(self)
         self.panel = panel
@@ -795,6 +809,42 @@ class MainFrame(wx.Frame):
             self.announce("Esforço: " + formatting.choice_label(formatting.EFFORTS, effort)
                           + ". Vale a partir da próxima mensagem.")
 
+    def toggle_navegador(self):
+        self.set_navegador(not self.config.get("navegador"))
+
+    def set_navegador(self, on, announce=True):
+        self.config["navegador"] = bool(on)
+        self.navegador_item.Check(bool(on))
+        self.save_config()
+        self.worker.set_navegador(on)
+        if announce:
+            self.announce(
+                "Navegador interno ligado. O Claude abre os sites nele, sem precisar do Chrome. Vale a"
+                " partir da próxima mensagem; ele só mostra a janela quando precisar da sua ajuda."
+                if on else "Navegador interno desligado. Vale a partir da próxima mensagem.")
+
+    def mostrar_navegador(self):
+        try:
+            self.navegador.mostrar_janela()
+        except Exception as exc:
+            self.announce(f"Não consegui abrir o navegador interno: {exc}")
+            return
+        self.announce("Navegador interno aberto. Para voltar ao CCA, feche a janela do navegador.")
+
+    def ajuda_pedida(self, motivo):
+        """O Claude precisa de você no navegador: avisa antes de a janela tomar o foco."""
+        if self.config.get("sound_attention"):
+            feedback.play("atencao")
+        texto = ("O Claude precisa da sua ajuda no navegador: " + motivo
+                 + ". A janela vai abrir. Quando terminar, aperte Control Enter ou ative Pronto, continuar.")
+        self.set_status(texto)
+        self.speaker.speak(texto, interrupt=True)
+
+    def ajuda_terminada(self, resultado):
+        self.set_status("Navegador: " + ("pronto, continuando." if resultado == "pronto" else "cancelado."))
+        self.Raise()
+        self.msg.SetFocus()
+
     def toggle_chrome(self):
         self.set_chrome(not self.config.get("chrome"))
 
@@ -837,6 +887,8 @@ class MainFrame(wx.Frame):
             self.change_model(values["model"], announce=False)
         if values["effort"] != old.get("effort"):
             self.change_effort(values["effort"], announce=False)
+        if values["navegador"] != bool(old.get("navegador")):
+            self.set_navegador(values["navegador"], announce=False)
         if values["chrome"] != bool(old.get("chrome")):
             self.set_chrome(values["chrome"], announce=False)
         self.announce("Configurações salvas.")
@@ -2264,6 +2316,7 @@ class MainFrame(wx.Frame):
         self.queue_timer.Stop()
         scheduled.keep_awake(False)
         self.worker.close()
+        self.navegador.fechar()
         event.Skip()
 
 

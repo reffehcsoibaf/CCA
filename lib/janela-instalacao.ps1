@@ -117,7 +117,7 @@ function Falar([string]$texto) {
     if ($env:CCA_SEM_FALA) { return }   # testes: nao fala no leitor de tela
     try {
         $dll = if ([Environment]::Is64BitProcess) { 'nvdaControllerClient64.dll' } else { 'nvdaControllerClient32.dll' }
-        $caminho = Join-Path $PSScriptRoot "lib\$dll"
+        $caminho = Join-Path $PSScriptRoot $dll
         if (-not $script:nvdaTipo -and (Test-Path $caminho)) {
             $script:nvdaTipo = Add-Type -PassThru -Name ("Nvda" + [guid]::NewGuid().ToString('N')) -Namespace CCA -MemberDefinition (
                 '[System.Runtime.InteropServices.DllImport(@"' + $caminho + '", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern int nvdaController_speakText(string t);' +

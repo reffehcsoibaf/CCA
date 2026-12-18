@@ -4,9 +4,11 @@ Uso: py publicar.py [--simular]
 
 Lê a versão de formatting.VERSION, confere se o CHANGELOG.md tem a seção dela,
 se tudo está commitado e enviado, e se a tag ainda não existe. Monta dois zips
-com os arquivos versionados (menos testes e estes scripts): CCA-<versão>.zip
-para baixar e CCA-<versão>-atualizacao.zip para o atualizador do app. Com
---simular só monta e mostra, sem publicar."""
+com os arquivos versionados (menos testes e estes scripts) e publica dois
+arquivos: CCA-Setup.exe (autoextraível do WinRAR, para instalar: extrai em
+%LOCALAPPDATA%/CCA/app e abre o abrir.cmd) e CCA-<versão>-atualizacao.zip, para o
+atualizador do app. O WinRAR precisa estar instalado. Com --simular só monta e
+mostra, sem publicar."""
 
 import os
 import re
@@ -19,6 +21,15 @@ import formatting
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "dist")
 EXCLUDE_DIRS = ("tests/",)
+SETUP_NAME = "CCA-Setup.exe"
+SFX_SCRIPT = (
+    "Title=CCA - Claude Code Acessivel\r\n"
+    "Path=%LOCALAPPDATA%\\CCA\\app\r\n"
+    "Setup=abrir.cmd\r\n"
+    "Silent=1\r\n"
+    "Overwrite=1\r\n"
+)
+RAR_CANDIDATES = (r"C:\Program Files\WinRAR\Rar.exe", r"C:\Program Files (x86)\WinRAR\Rar.exe")
 EXCLUDE_FILES = {".gitignore", "publicar.py", "publicar.cmd", "downloads.py", "downloads.cmd",
                  "instalacao-release.md"}
 
@@ -57,6 +68,31 @@ def build_zip(path, files):
             zf.write(os.path.join(HERE, name), name)
 
 
+def build_setup(path, files):
+    """Gera o CCA-Setup.exe (autoextraível do WinRAR). Devolve '' se deu certo, ou o motivo."""
+    rar = next((p for p in RAR_CANDIDATES if os.path.exists(p)), "")
+    if not rar:
+        return "O WinRAR (Rar.exe) não está instalado."
+    sfx = os.path.join(os.path.dirname(rar), "Default.SFX")
+    if not os.path.exists(sfx):
+        return "Não achei o módulo Default.SFX do WinRAR."
+    work = os.path.join(OUT, "sfx")
+    os.makedirs(work, exist_ok=True)
+    script = os.path.join(work, "comentario.txt")
+    lista = os.path.join(work, "lista.txt")
+    with open(script, "w", encoding="ascii", newline="") as f:
+        f.write(SFX_SCRIPT)
+    with open(lista, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(files) + "\n")
+    if os.path.exists(path):
+        os.remove(path)
+    code, out, err = run(rar, "a", "-sfx" + sfx, "-z" + script, "-r-", "-m5", "-idq", path, "@" + lista)
+    if code or not os.path.exists(path):
+        return f"O WinRAR não gerou o executável: {err or out}"
+    code, out, err = run(rar, "t", "-idq", path)
+    return "" if not code else f"O executável gerado não passou no teste: {err or out}"
+
+
 def main():
     simulate = "--simular" in sys.argv
     version = formatting.VERSION
@@ -82,18 +118,20 @@ def main():
     _, listing, _ = run("git", "ls-files")
     files = release_files([n for n in listing.splitlines() if n])
     os.makedirs(OUT, exist_ok=True)
-    manual = os.path.join(OUT, f"CCA-{version}.zip")
+    setup = os.path.join(OUT, SETUP_NAME)
     auto = os.path.join(OUT, f"CCA-{version}-atualizacao.zip")
-    build_zip(manual, files)
+    problem = build_setup(setup, files)
+    if problem:
+        return fail(problem)
     build_zip(auto, files)
-    print(f"Montei {len(files)} arquivos em:\n  {manual}\n  {auto}")
+    print(f"Montei {len(files)} arquivos em:\n  {setup}\n  {auto}")
     if simulate:
         print("Simulação: nada foi publicado.")
         return 0
     notes_path = os.path.join(OUT, f"notas-{version}.md")
     with open(notes_path, "w", encoding="utf-8") as f:
         f.write(release_notes(notes, version) + "\n")
-    code, out, err = run("gh", "release", "create", version, manual, auto, "--title", version,
+    code, out, err = run("gh", "release", "create", version, setup, auto, "--title", version,
                          "--notes-file", notes_path, "--latest", "--target", "main")
     if code:
         return fail(f"O gh não publicou: {err or out}")

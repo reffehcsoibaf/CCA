@@ -3,7 +3,7 @@ rem Abre o CCA (Claude Code Acessivel) sem deixar janela de console aberta.
 rem Procura o Python 3.10 ou mais novo (primeiro o 3.13 desta maquina, depois o
 rem inicializador "py", depois o que estiver no PATH, por fim a copia propria do
 rem CCA em %LOCALAPPDATA%\CCA\python). Se nao houver Python, ou se faltarem o
-rem wxPython ou o claude-agent-sdk, abre uma janela (instalar.ps1) com o botao
+rem wxPython ou o claude-agent-sdk, abre uma janela (lib\janela-instalacao.ps1) com o botao
 rem Instalar. Para testes: CCA_PASTA troca a pasta da copia propria e
 rem CCA_SEM_PYTHON=1 ignora os Python do sistema.
 if not defined CCA_FILHO (
@@ -49,13 +49,13 @@ exit /b
 
 :sem_python
 rem Sem Python: janela com o botao Instalar (baixa uma copia do Python so para o CCA).
-powershell -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0instalar.ps1" -Modo python -Pasta "%PASTA%"
+powershell -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0lib\janela-instalacao.ps1" -Modo python -Pasta "%PASTA%"
 if errorlevel 1 exit /b 1
 set "PYEXE=%PROPRIO%"
 goto abrir
 
 :faltam_pacotes
-powershell -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0instalar.ps1" -Modo pacotes -PythonExe "%PYEXE%" -Pasta "%PASTA%"
+powershell -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0lib\janela-instalacao.ps1" -Modo pacotes -PythonExe "%PYEXE%" -Pasta "%PASTA%"
 if errorlevel 1 exit /b 1
 goto abrir
 

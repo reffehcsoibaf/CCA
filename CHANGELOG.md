@@ -4,6 +4,10 @@ Versões no formato `ano.mês.dia.dígito` (o dígito começa em 0 e sobe se hou
 
 Cada versão é publicada como release no GitHub, sempre marcada como Latest. A tag e o título da release são o próprio número. O número também fica em `VERSION` no `formatting.py` e aparece no título da janela.
 
+## 2026.12.18.1
+
+Instalador de um arquivo só. A release passa a trazer o `CCA-Setup.exe` (autoextraível do WinRAR) em vez do zip de código-fonte: baixe e execute, sem extrair nada nem escolher entre arquivos. Ele extrai o CCA em `%LOCALAPPDATA%\CCA\app`, sem janela, e abre o `abrir.cmd`, que cuida do Python e dos pacotes como antes. Suas configurações ficam em `%APPDATA%\CCA` e não são tocadas. O `instalar.ps1`, que podia ser aberto por engano, virou `lib\janela-instalacao.ps1`. O `CCA-versão-atualizacao.zip` continua, só para o atualizador do app. O `downloads.cmd` passa a contar o `.exe` como download pela página.
+
 ## 2026.12.18.0
 
 Instalação direta. Quando o computador não tem o Python 3.10 ou mais novo, ou faltam o wxPython e o claude-agent-sdk, o `abrir.cmd` abre a janela "Instalar o CCA" com o botão Instalar. Ela baixa uma cópia do Python só para o CCA (em `%LOCALAPPDATA%\CCA`, sem administrador e sem mexer no resto do sistema), confere o SHA-256, instala o pip, o wxPython, o claude-agent-sdk e o accessible_output2 e abre o CCA no fim. Para o leitor de tela: a janela e o CCA vêm para a frente com o foco, as etapas são faladas pelo NVDA ou pelo JAWS, há uma barra de progresso com bipes de tom crescente e "N por cento" a cada 10%, e Cancelar interrompe. O log fica em `instalacao.log`. O terminal do `abrir.cmd` abre minimizado e o CCA também passa a se trazer para a frente ao abrir.

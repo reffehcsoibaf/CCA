@@ -1,7 +1,8 @@
 """Relatório de downloads das releases do CCA, para medir o alcance.
 
 O GitHub conta cada download de arquivo anexado a uma release. Cada versão tem
-dois zips iguais: `CCA-<versão>.zip` (baixado pela página, por gente nova) e
+um instalador `CCA-Setup.exe` (baixado pela página, por gente nova; as
+versões antigas tinham `CCA-<versão>.zip` no lugar) e um zip
 `CCA-<versão>-atualizacao.zip` (baixado pelo atualizador do app, por quem já
 usa). Os números são de downloads, não de pessoas: quem baixa duas vezes conta
 duas, e a consulta de versão nova do app não conta."""
@@ -25,7 +26,7 @@ def summarize(data):
             count = int(asset.get("download_count") or 0)
             if asset.get("name", "").endswith(updater.UPDATE_SUFFIX):
                 auto += count
-            elif asset.get("name", "").endswith(".zip"):
+            elif asset.get("name", "").endswith((".exe", ".zip")):
                 manual += count
         rows.append((rel.get("tag_name", "?"), (rel.get("published_at") or "")[:10], manual, auto))
     rows.sort(key=lambda r: updater.parse_version(r[0]), reverse=True)

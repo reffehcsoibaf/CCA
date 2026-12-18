@@ -154,7 +154,7 @@ def test_downloads_summary_separates_manual_and_updates():
 
 def test_install_steps_added_to_release_notes_but_not_shown_in_update_dialog():
     notes = publicar.release_notes("Novidade X", "2026.11.11.0")
-    assert notes.startswith("Novidade X") and "CCA-2026.11.11.0.zip" in notes
+    assert notes.startswith("Novidade X") and "CCA-Setup.exe" in notes
     assert "{versao}" not in notes
     data = [rel("2026.11.11.0", notes)]
     release = updater.releases_from_json(data, "2026.11.10.0")

@@ -509,3 +509,50 @@ def test_sequential_turns_do_not_finish_early(setup):
     rec.wait("done", timeout=3)
     time.sleep(0.8)
     assert [n for n in rec.names() if n == "done"] == ["done"]
+
+
+def _elicitation(client, data):
+    hook = client.options.hooks["Elicitation"][0].hooks[0]
+    return hook(data, None, None)
+
+
+def test_elicitation_accept_confirmacao_simples(setup):
+    worker, rec = setup
+    saidas = []
+
+    async def script(client, prompt):
+        saidas.append(await _elicitation(client, {"mcp_server_name": "Supabase", "message": "Apagar 164 linhas?"}))
+        client.push(result())
+
+    FakeClient.script = script
+    worker.send("apague").result(5)
+    request = rec.wait("request")["request"]
+    assert request.kind == "question" and request.options == ["Aceitar", "Recusar"]
+    assert "Supabase" in request.text and "Apagar 164 linhas?" in request.text
+    worker.answer(Answer(index=0))
+    rec.wait("done")
+    assert saidas[0] == {"hookSpecificOutput": {"hookEventName": "Elicitation", "action": "accept", "content": {}}}
+
+
+def test_elicitation_recusar_e_campos(setup):
+    worker, rec = setup
+    saidas = []
+    schema = {"properties": {"ok": {"type": "boolean", "title": "Confirma?"}}}
+
+    async def script(client, prompt):
+        saidas.append(await _elicitation(client, {"message": "x", "requested_schema": schema}))
+        saidas.append(await _elicitation(client, {"message": "y"}))
+        client.push(result())
+
+    FakeClient.script = script
+    worker.send("a").result(5)
+    rec.wait("request")
+    worker.answer(Answer(index=0))
+    request = rec.wait("request", 2)["request"]
+    assert request.options == ["Sim", "Não", "Outro"] and "Confirma?" in request.text
+    worker.answer(Answer(index=1))
+    rec.wait("request", 3)
+    worker.answer(Answer(index=1))
+    rec.wait("done")
+    assert saidas[0]["hookSpecificOutput"]["content"] == {"ok": False}
+    assert saidas[1]["hookSpecificOutput"]["action"] == "decline"

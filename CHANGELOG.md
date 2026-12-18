@@ -4,6 +4,14 @@ Versões no formato `ano.mês.dia.dígito` (o dígito começa em 0 e sobe se hou
 
 Cada versão é publicada como release no GitHub, sempre marcada como Latest. A tag e o título da release são o próprio número. O número também fica em `VERSION` no `formatting.py` e aparece no título da janela.
 
+## 2026.12.18.0
+
+Instalação direta. Quando o computador não tem o Python 3.10 ou mais novo, ou faltam o wxPython e o claude-agent-sdk, o `abrir.cmd` abre a janela "Instalar o CCA" com o botão Instalar. Ela baixa uma cópia do Python só para o CCA (em `%LOCALAPPDATA%\CCA`, sem administrador e sem mexer no resto do sistema), confere o SHA-256, instala o pip, o wxPython, o claude-agent-sdk e o accessible_output2 e abre o CCA no fim. Para o leitor de tela: a janela e o CCA vêm para a frente com o foco, as etapas são faladas pelo NVDA ou pelo JAWS, há uma barra de progresso com bipes de tom crescente e "N por cento" a cada 10%, e Cancelar interrompe. O log fica em `instalacao.log`. O terminal do `abrir.cmd` abre minimizado e o CCA também passa a se trazer para a frente ao abrir.
+
+Confirmações dos servidores MCP (por exemplo o Supabase antes de apagar linhas) agora chegam como pergunta, com Aceitar e Recusar, e os campos pedidos são perguntados um a um. Antes o SDK as cancelava sozinho.
+
+Respostas a uma ação sua (recusa, erro, conclusão, como ao mover uma sessão de pasta) passam a ser faladas sempre, mesmo com a fala automática desligada.
+
 ## 2026.12.06.0
 
 Navegador interno do CCA. Quando o Claude precisa abrir um site, ele usa uma janela WebView2 (Edge) oculta dentro do próprio app, sem precisar do Chrome aberto nem da extensão. As ferramentas são abrir, ler a página, listar os botões e campos (cada um com um número), clicar, preencher e rolar. Abrir, ler, listar e rolar não pedem permissão; clicar e preencher pedem, como qualquer ação. Os logins ficam guardados numa pasta `navegador` ao lado das configurações. Quando só você pode fazer a etapa (login, senha, captcha, código), o Claude chama `pedir_ajuda`: o app fala o motivo, toca o som de atenção e, depois de um instante, mostra a janela do navegador com o foco na página. Control+Enter ou o botão "Pronto, continuar" devolve o controle ao Claude, e a janela se oculta e o foco volta para a mensagem. Senhas nunca passam pelo Claude. Liga e desliga em Claude, Navegador interno do CCA, e em Configurações; Claude, Mostrar o navegador interno abre a janela para entrar num site antes. A opção do Chrome continua como segunda via.

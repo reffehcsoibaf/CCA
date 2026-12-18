@@ -14,6 +14,7 @@ from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
     ClaudeSDKClient,
+    HookMatcher,
     RateLimitEvent,
     ResultMessage,
     SystemMessage,
@@ -204,6 +205,9 @@ class AgentWorker:
             resume=self._session_id,
             resume_session_at=self._resume_at,
             can_use_tool=self._can_use_tool,
+            # Confirmações que um servidor MCP pede ao usuário (ex.: Supabase
+            # antes de um DELETE). Sem este hook o SDK as cancelava sozinho.
+            hooks={"Elicitation": [HookMatcher(hooks=[self._on_elicitation])]},
             include_partial_messages=True,
             cli_path=self._cli_path,
             stderr=self._on_stderr,
@@ -486,6 +490,59 @@ class AgentWorker:
         if choice == "Permitir sempre":
             return PermissionResultAllow(updated_input=input_data, updated_permissions=suggestions)
         return PermissionResultDeny(message="O usuário negou esta ação.")
+
+    async def _on_elicitation(self, input_data, tool_use_id, context):
+        """Pergunta do servidor MCP (formulário ou confirmação). Devolve a
+        decisão do usuário: aceitar (com os campos), recusar ou cancelar."""
+        def saida(action, content=None):
+            out = {"hookEventName": "Elicitation", "action": action}
+            if content is not None:
+                out["content"] = content
+            return {"hookSpecificOutput": out}
+
+        server = input_data.get("mcp_server_name", "servidor MCP")
+        message = str(input_data.get("message", "") or "")
+        if input_data.get("mode") == "url" or input_data.get("url"):
+            message += "\nEndereço: " + str(input_data.get("url", ""))
+        fields = (input_data.get("requested_schema") or {}).get("properties") or {}
+        self._emit("busy", state="Aguardando sua resposta")
+        try:
+            answer = await self._wait(Request(
+                "question", f"O servidor {server} pede sua confirmação:\n{message}".rstrip(),
+                ["Aceitar", "Recusar"]))
+            if answer is None:
+                return saida("cancel")
+            if answer.text is not None or answer.index != 0:
+                return saida("decline")
+            content = {}
+            for name, spec in fields.items():
+                spec = spec or {}
+                title = spec.get("title") or name
+                if spec.get("type") == "boolean":
+                    labels = ["Sim", "Não"]
+                elif spec.get("enum"):
+                    labels = [str(v) for v in spec["enum"]]
+                else:
+                    labels = []
+                text = f"{title}" + (f": {spec['description']}" if spec.get("description") else "")
+                answer = await self._wait(Request("question", text, labels + [OTHER]))
+                if answer is None:
+                    return saida("cancel")
+                if answer.text is not None:
+                    value = answer.text
+                    if spec.get("type") in ("number", "integer"):
+                        try:
+                            value = float(value) if spec["type"] == "number" else int(value)
+                        except ValueError:
+                            return saida("decline")
+                elif spec.get("type") == "boolean":
+                    value = answer.index == 0
+                else:
+                    value = (spec.get("enum") or [labels[answer.index]])[answer.index]
+                content[name] = value
+            return saida("accept", content)
+        finally:
+            self._emit("busy", state="Respondendo")
 
     async def _ask_questions(self, input_data):
         questions = input_data.get("questions", []) or []

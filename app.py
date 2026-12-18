@@ -778,6 +778,13 @@ class MainFrame(wx.Frame):
         if self.config.get("speak_steps"):
             self.speaker.speak(text)
 
+    def say(self, text):
+        """Resposta direta a uma ação da pessoa (recusa, erro, conclusão): vai
+        para o status e é falada sempre, mesmo com a fala automática desligada.
+        A barra de status sozinha o leitor de tela não lê."""
+        self.set_status(text)
+        self.speaker.speak(text, interrupt=True)
+
     def change_mode(self, mode, announce=True):
         self.config["permission_mode"] = mode
         self.mode_items[mode].Check()
@@ -1673,11 +1680,12 @@ class MainFrame(wx.Frame):
         pasta. O arquivo da sessão vai para a pasta de projeto do destino."""
         data = self._tree_data() if wx.Window.FindFocus() is self.sess else None
         if not data or data[0] != "session":
-            self.set_status("Para mover, escolha uma sessão na árvore (Alt+1) e aperte Ctrl+M.")
+            self.say("Para mover, escolha uma sessão na árvore (Alt+1) e aperte Ctrl+M.")
             return
         entry = data[1]
         if entry.session_id == self.worker.session_id:
-            self.set_status("Esta sessão está aberta. Abra outra sessão ou crie uma nova e mova esta de lá.")
+            self.say("Esta sessão está aberta, por isso não dá para movê-la. Abra outra sessão ou crie uma "
+                     "nova com Ctrl+N e mova esta de lá.")
             return
         here = subjects.folder_key(entry.cwd)
         groups = [g for g in subjects.group_sessions(self.session_entries) if g.key != here and g.cwd]
@@ -1705,12 +1713,12 @@ class MainFrame(wx.Frame):
         try:
             sessions.move_session_file(entry.session_id, entry.cwd, target, like)
         except OSError as exc:
-            self.set_status(f"Não consegui mover a sessão: {exc}")
+            self.say(f"Não consegui mover a sessão: {exc}")
             self.write_log(f"ERRO ao mover sessão {entry.session_id}: {exc}")
             return
         entry.cwd = target
         self.fill_tree()
-        self.announce(f"Sessão movida para a pasta {folder}.")
+        self.say(f"Sessão movida para a pasta {folder}.")
         self.refresh_sessions()
 
     def export_memories(self):
@@ -2320,11 +2328,26 @@ class MainFrame(wx.Frame):
         event.Skip()
 
 
+def _trazer_para_frente(frame):
+    """Põe a janela na frente com o foco; o Windows nega isso a quem veio de outro
+    processo, então aperta e solta Alt antes. Assim o leitor de tela a anuncia."""
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        u.keybd_event(0x12, 0, 0, 0)
+        u.keybd_event(0x12, 0, 2, 0)
+        frame.Raise()
+        u.SetForegroundWindow(frame.GetHandle())
+    except Exception:
+        pass
+
+
 def main():
     app = wx.App()
     frame = MainFrame()
     list_edge.install(lambda: frame.config.get("sound_list_edge"))
     frame.Show()
+    _trazer_para_frente(frame)
     app.MainLoop()
 
 

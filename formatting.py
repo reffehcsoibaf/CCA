@@ -10,7 +10,7 @@ import re
 import markup
 
 APP_NAME = "CCA"  # Claude Code Acessível
-VERSION = "2026.12.18.1"  # ano.mês.dia.dígito, como o TeleZapp; igual à release e ao CHANGELOG.md
+VERSION = "2026.12.19.0"  # ano.mês.dia.dígito, como o TeleZapp; igual à release e ao CHANGELOG.md
 ITEM_MAX_CHARS = 4000
 
 # (valor para o SDK, rótulo no menu). Valor vazio = padrão do Claude Code.
@@ -407,6 +407,97 @@ def tool_action(name, tool_input):
 CHROME_PREFIX = "mcp__claude-in-chrome__"
 NAV_PREFIX = "mcp__cca_navegador__"
 
+# Ferramentas do Supabase que só leem. As demais (apply_migration, deploy,
+# criar/apagar/pausar projeto ou ramo etc.) mudam algo e contam como escrita.
+SUPABASE_LEITURA = {
+    "get_advisors", "get_edge_function", "get_issues", "get_notebook", "get_organization",
+    "get_project", "get_project_url", "get_publishable_keys", "generate_typescript_types",
+    "list_branches", "list_edge_functions", "list_extensions", "list_migrations",
+    "list_notebooks", "list_organizations", "list_projects", "list_tables", "query_logs",
+    "search_docs",
+}
+SUPABASE_ACOES = {
+    "apply_migration": "aplicar uma migração (muda a estrutura do banco)",
+    "create_branch": "criar um ramo do banco",
+    "create_edge_function_secret": "criar um segredo de função de borda",
+    "create_notebook": "criar um caderno",
+    "create_project": "criar um projeto",
+    "delete_branch": "APAGAR um ramo do banco",
+    "delete_feedback": "apagar um feedback",
+    "delete_notebook": "APAGAR um caderno",
+    "deploy_edge_function": "publicar uma função de borda",
+    "execute_sql": "executar SQL",
+    "merge_branch": "mesclar um ramo no banco principal",
+    "pause_project": "PAUSAR o projeto (fica fora do ar)",
+    "rebase_branch": "atualizar um ramo (rebase)",
+    "reset_branch": "REDEFINIR um ramo (perde as mudanças dele)",
+    "restore_project": "restaurar o projeto",
+    "run_notebook": "rodar um caderno",
+    "submit_feedback": "enviar um feedback ao Supabase",
+}
+_SQL_ESCRITA = re.compile(
+    r"\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|merge|copy|"
+    r"comment|vacuum|reindex|cluster|refresh|call|do|set|reset|notify|listen|lock)\b", re.I)
+
+
+def supabase_tool(name):
+    """Nome curto da ferramenta se for do conector Supabase, senão None."""
+    if name.startswith("mcp__") and "supabase" in name.lower():
+        return name.rsplit("__", 1)[-1]
+    return None
+
+
+def sql_escreve(sql):
+    """True se o SQL pode mudar dados ou estrutura. Ignora comentários e textos
+    entre aspas; na dúvida (qualquer palavra de escrita, até dentro de CTE) é escrita."""
+    sql = re.sub(r"/\*.*?\*/", " ", str(sql or ""), flags=re.S)
+    sql = re.sub(r"--[^\n]*", " ", sql)
+    sql = re.sub(r"'(?:[^']|'')*'", "''", sql)
+    sql = re.sub(r'"(?:[^"]|"")*"', '""', sql)
+    return bool(_SQL_ESCRITA.search(sql))
+
+
+def supabase_escreve(name, tool_input):
+    """True se a ferramenta do Supabase pede permissão de escrita."""
+    tool = supabase_tool(name)
+    if tool is None:
+        return False
+    if tool == "execute_sql":
+        return sql_escreve((tool_input or {}).get("query"))
+    return tool not in SUPABASE_LEITURA
+
+
+def supabase_text(name, tool_input):
+    """Texto da janela de permissão do Supabase: o que será feito, em que
+    projeto, se é escrita ou leitura e o SQL inteiro."""
+    tool = supabase_tool(name)
+    tool_input = tool_input or {}
+    escreve = supabase_escreve(name, tool_input)
+    marca = "ESCRITA no Supabase" if escreve else "Leitura no Supabase"
+    acao = SUPABASE_ACOES.get(tool) or tool.replace("_", " ")
+    if tool == "execute_sql" and not escreve:
+        acao = "consultar o banco (só leitura)"
+    lines = [f"{marca}: Claude quer {acao}."]
+    if tool_input.get("project_id"):
+        lines.append("Projeto: " + str(tool_input["project_id"]))
+    for key, label in (("name", "Nome"), ("slug", "Função"), ("branch_id", "Ramo"),
+                       ("notebook_id", "Caderno")):
+        if tool_input.get(key):
+            lines.append(f"{label}: {tool_input[key]}")
+    if tool_input.get("query"):
+        lines.append("SQL:\n" + str(tool_input["query"]).strip())
+    elif tool_input.get("files"):
+        lines.append("Arquivos: " + ", ".join(
+            str(f.get("name", f)) if isinstance(f, dict) else str(f) for f in tool_input["files"]))
+    shown = {"project_id", "name", "slug", "branch_id", "notebook_id", "query", "files"}
+    rest = {k: v for k, v in tool_input.items() if k not in shown}
+    if rest:
+        detail = json.dumps(rest, ensure_ascii=False)
+        lines.append("Outros dados: " + (detail[:1500] + "…" if len(detail) > 1500 else detail))
+    if escreve:
+        lines.append("Isto muda dados ou a estrutura do banco. Confira antes de permitir.")
+    return "\n".join(lines)
+
 
 def nav_action(tool, tool_input):
     """Frase em português para as ferramentas do navegador interno do CCA."""
@@ -521,6 +612,8 @@ def permission_text(name, tool_input):
         if tool == "preencher" and tool_input.get("texto") is not None:
             text += "\nTexto: " + str(tool_input["texto"])
         return text
+    if supabase_tool(name):
+        return supabase_text(name, tool_input)
     detail = json.dumps(tool_input, ensure_ascii=False)
     if len(detail) > 1500:
         detail = detail[:1500] + "…"

@@ -4,6 +4,10 @@ Versões no formato `ano.mês.dia.dígito` (o dígito começa em 0 e sobe se hou
 
 Cada versão é publicada como release no GitHub, sempre marcada como Latest. A tag e o título da release são o próprio número. O número também fica em `VERSION` no `formatting.py` e aparece no título da janela.
 
+## 2026.12.19.0
+
+Escritas no Supabase pelo CCA. A janela de permissão de uma ferramenta do Supabase agora diz o que o Claude quer fazer: "Escrita no Supabase" ou "Leitura no Supabase", com o projeto, o nome e o SQL. Nas escritas não há "Permitir sempre", para cada uma ser decidida no CCA. Corrigido também o botão Aceitar da confirmação do servidor MCP (por exemplo, SQL com DELETE, DROP ou UPDATE sem WHERE): o Claude Code ignorava a resposta do app e cancelava, e agora a resposta chega ao servidor e o comando executa.
+
 ## 2026.12.18.1
 
 Instalador de um arquivo só. A release passa a trazer o `CCA-Setup.exe` (autoextraível do WinRAR) em vez do zip de código-fonte: baixe e execute, sem extrair nada nem escolher entre arquivos. Ele extrai o CCA em `%LOCALAPPDATA%\CCA\app`, sem janela, e abre o `abrir.cmd`, que cuida do Python e dos pacotes como antes. Suas configurações ficam em `%APPDATA%\CCA` e não são tocadas. O `instalar.ps1`, que podia ser aberto por engano, virou `lib\janela-instalacao.ps1`. O `CCA-versão-atualizacao.zip` continua, só para o atualizador do app. O `downloads.cmd` passa a contar o `.exe` como download pela página.

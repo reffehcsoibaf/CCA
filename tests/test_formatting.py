@@ -82,6 +82,22 @@ def test_permission_text():
     assert "ferramenta Foo" in formatting.permission_text("Foo", {"a": 1})
 
 
+def test_supabase_permission_text():
+    p = "mcp__claude_ai_Supabase__"
+    escrita = formatting.permission_text(
+        p + "execute_sql", {"project_id": "abc", "query": "DELETE FROM t WHERE id = 1"})
+    assert escrita.startswith("ESCRITA no Supabase")
+    assert "Projeto: abc" in escrita and "DELETE FROM t WHERE id = 1" in escrita
+    leitura = formatting.permission_text(p + "execute_sql", {"query": "select created_at from t"})
+    assert leitura.startswith("Leitura no Supabase")
+    assert formatting.supabase_escreve(p + "apply_migration", {"name": "x", "query": "select 1"})
+    assert not formatting.supabase_escreve(p + "list_tables", {})
+    assert not formatting.supabase_escreve("Bash", {"command": "delete"})
+    # palavra de escrita só dentro de texto ou comentário não conta
+    assert not formatting.sql_escreve("select 'delete me' -- drop\nfrom t")
+    assert formatting.sql_escreve("with x as (delete from t returning *) select * from x")
+
+
 def test_question_text():
     q = {"question": "Qual formato?", "options": [{"label": "Curto", "description": "Resumo"},
                                                   {"label": "Longo"}], "multiSelect": True}

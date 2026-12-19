@@ -4,6 +4,7 @@ entregue pela função `emit(nome, **dados)`, que a janela embrulha com
 wx.CallAfter."""
 
 import asyncio
+import json
 import subprocess
 import sys
 import threading
@@ -474,7 +475,9 @@ class AgentWorker:
             return await self._ask_questions(input_data)
         suggestions = list(getattr(context, "suggestions", None) or [])
         options = ["Permitir"]
-        if suggestions:
+        # Escrita no Supabase sempre pergunta: "Permitir sempre" liberaria
+        # qualquer SQL daquela ferramenta daí em diante.
+        if suggestions and not formatting.supabase_escreve(tool_name, input_data):
             options.append("Permitir sempre")
         options += ["Negar", OTHER]
         self._emit("busy", state="Aguardando sua resposta")
@@ -492,11 +495,30 @@ class AgentWorker:
         return PermissionResultDeny(message="O usuário negou esta ação.")
 
     async def _on_elicitation(self, input_data, tool_use_id, context):
+        """Registra no log a chamada, o resultado e qualquer erro (o CLI
+        cancela sozinho se o gancho falhar, sem deixar rastro)."""
+        self._emit("log", text="Confirmação do servidor MCP recebida: "
+                   + json.dumps(input_data, ensure_ascii=False, default=str)[:4000])
+        try:
+            out = await self._elicitation(input_data)
+        except BaseException as exc:
+            self._emit("log", text=f"Confirmação do servidor MCP falhou: {type(exc).__name__}: {exc}")
+            raise
+        self._emit("log", text="Confirmação do servidor MCP respondida: "
+                   + str(out["hookSpecificOutput"]["action"]))
+        # O Claude Code só lê a resposta de um gancho do SDK pelo campo
+        # systemMessage (o texto vira a "saída" do gancho, que ele interpreta
+        # como JSON). Sem isto ele ignorava o "aceitar" e cancelava.
+        return {**out, "systemMessage": json.dumps(out, ensure_ascii=False)}
+
+    async def _elicitation(self, input_data):
         """Pergunta do servidor MCP (formulário ou confirmação). Devolve a
         decisão do usuário: aceitar (com os campos), recusar ou cancelar."""
         def saida(action, content=None):
             out = {"hookEventName": "Elicitation", "action": action}
-            if content is not None:
+            # Sem campos para preencher, "aceitar" vai sem o conteúdo: com {}
+            # o Claude Code cancelava a confirmação em vez de aceitá-la.
+            if content:
                 out["content"] = content
             return {"hookSpecificOutput": out}
 
@@ -504,7 +526,8 @@ class AgentWorker:
         message = str(input_data.get("message", "") or "")
         if input_data.get("mode") == "url" or input_data.get("url"):
             message += "\nEndereço: " + str(input_data.get("url", ""))
-        fields = (input_data.get("requested_schema") or {}).get("properties") or {}
+        schema = input_data.get("requested_schema") or input_data.get("requestedSchema") or {}
+        fields = schema.get("properties") or {}
         self._emit("busy", state="Aguardando sua resposta")
         try:
             answer = await self._wait(Request(

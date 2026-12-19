@@ -190,6 +190,24 @@ def test_permission_always_passes_suggestions(setup):
     assert decisions[0].updated_permissions == ["regra"]
 
 
+def test_supabase_write_has_no_allow_always(setup):
+    worker, rec = setup
+
+    async def script(client, prompt):
+        ctx = ToolPermissionContext(suggestions=["regra"])
+        await client.options.can_use_tool(
+            "mcp__claude_ai_Supabase__execute_sql", {"query": "update t set a = 1"}, ctx)
+        client.push(result())
+
+    FakeClient.script = script
+    worker.send("grave").result(5)
+    request = rec.wait("request")["request"]
+    assert request.options == ["Permitir", "Negar", "Outro"]
+    assert request.text.startswith("ESCRITA no Supabase")
+    worker.answer(Answer(index=0))
+    rec.wait("done")
+
+
 def test_ask_user_question_collects_answers(setup):
     worker, rec = setup
     decisions = []
@@ -531,7 +549,11 @@ def test_elicitation_accept_confirmacao_simples(setup):
     assert "Supabase" in request.text and "Apagar 164 linhas?" in request.text
     worker.answer(Answer(index=0))
     rec.wait("done")
-    assert saidas[0] == {"hookSpecificOutput": {"hookEventName": "Elicitation", "action": "accept", "content": {}}}
+    esperado = {"hookSpecificOutput": {"hookEventName": "Elicitation", "action": "accept"}}
+    assert saidas[0]["hookSpecificOutput"] == esperado["hookSpecificOutput"]
+    # o Claude Code só lê a resposta do gancho pelo systemMessage (JSON)
+    import json
+    assert json.loads(saidas[0]["systemMessage"]) == esperado
 
 
 def test_elicitation_recusar_e_campos(setup):

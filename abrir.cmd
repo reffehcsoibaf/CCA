@@ -8,8 +8,9 @@ rem Instalar. Para testes: CCA_PASTA troca a pasta da copia propria e
 rem CCA_SEM_PYTHON=1 ignora os Python do sistema.
 if not defined CCA_FILHO (
     rem Reabre este arquivo com o console minimizado, para ele nao tomar o foco das janelas do CCA.
+    rem Tem de ser "cmd /c": o start sozinho abre o .cmd com "cmd /K", e o console ficava aberto no fim.
     set "CCA_FILHO=1"
-    start "" /min "%~f0"
+    start "" /min cmd /c ""%~f0""
     exit /b
 )
 cd /d "%~dp0"

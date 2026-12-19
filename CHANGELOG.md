@@ -4,6 +4,10 @@ Versões no formato `ano.mês.dia.dígito` (o dígito começa em 0 e sobe se hou
 
 Cada versão é publicada como release no GitHub, sempre marcada como Latest. A tag e o título da release são o próprio número. O número também fica em `VERSION` no `formatting.py` e aparece no título da janela.
 
+## 2026.12.19.2
+
+Corrigido: ao abrir pelo `abrir.cmd` (ou pelo CCA-Setup.exe), um terminal ficava aberto depois de fechar o CCA. O arquivo se reabria com `start`, que roda `.cmd` como `cmd /K`; agora usa `cmd /c`, e o console some quando o script termina.
+
 ## 2026.12.19.1
 
 Verificação de atualizações mais frequente. O CCA agora procura versão nova a cada abertura (antes, só uma vez por dia) e depois a cada hora com o app aberto. Não interrompe uma resposta em andamento (a checagem seguinte pega) e não repete o aviso da mesma versão na mesma abertura. "Talvez mais tarde" volta a avisar na próxima abertura.

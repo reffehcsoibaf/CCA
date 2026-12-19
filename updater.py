@@ -29,7 +29,7 @@ UPDATE_SUFFIX = "-atualizacao.zip"
 # O publicar.py põe o passo a passo de instalação depois deste marcador; a janela
 # de versão nova não precisa dele.
 NOTES_END = "<!-- instalacao -->"
-CHECK_EVERY_HOURS = 24
+CHECK_EVERY_HOURS = 1  # checagem automática com o app aberto (ao abrir, confere sempre)
 # Nunca sobrescritos nem criados pela atualização.
 KEEP = ("__pycache__", ".git")
 
@@ -106,11 +106,6 @@ def check(current=None, opener=None):
     except Exception as exc:  # rede, limite da API, JSON ruim
         return None, f"Não consegui consultar o GitHub: {exc}"
     return releases_from_json(data, current), ""
-
-
-def due(last_check, now, hours=CHECK_EVERY_HOURS):
-    """Se já passou tempo para a checagem automática. Tempos em segundos."""
-    return not last_check or now - last_check >= hours * 3600
 
 
 def can_install(app_dir):

@@ -77,7 +77,7 @@ Testes: `python -m pytest` nesta pasta (não usam rede).
 ## Versões, atualização e downloads
 
 - Versão no formato ano.mês.dia.dígito, igual ao TeleZapp (`VERSION` em `formatting.py`, `CHANGELOG.md`, tag e título da release). Aparece no título da janela e em Ajuda, Sobre, versão.
-- Ajuda, Verificar atualizações: procura versão nova no GitHub e, se houver, mostra as novidades e oferece instalar. O app também confere sozinho ao abrir, no máximo uma vez por dia; "Não me avise mais sobre essa versão" silencia só a checagem automática daquela versão.
+- Ajuda, Verificar atualizações: procura versão nova no GitHub e, se houver, mostra as novidades e oferece instalar. O app também confere sozinho a cada abertura e depois a cada hora com ele aberto (não interrompe uma resposta em andamento e não repete o aviso da mesma versão na mesma abertura); "Não me avise mais sobre essa versão" silencia só a checagem automática daquela versão.
 - Para publicar: suba `VERSION`, escreva a seção no `CHANGELOG.md`, faça commit e push, e rode `publicar.cmd` (`publicar.cmd --simular` só monta os zips em `dist`). A release sai sempre como Latest.
 - Para medir o alcance: `downloads.cmd` lista os downloads de cada versão (a saída fica em `C:\logs\downloads.txt`), separando quem baixou pela página de quem atualizou pelo app. São downloads, não pessoas: quem baixa duas vezes conta duas.
 

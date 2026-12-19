@@ -59,12 +59,6 @@ def test_check_reports_network_error():
     assert release is None and "sem rede" in error
 
 
-def test_due():
-    assert updater.due(None, 1000)
-    assert not updater.due(1000, 1000 + 3600)
-    assert updater.due(1000, 1000 + 25 * 3600)
-
-
 def test_can_install_refuses_git_copy(tmp_path):
     assert updater.can_install(str(tmp_path))
     (tmp_path / ".git").mkdir()

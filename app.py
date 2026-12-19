@@ -526,6 +526,7 @@ class MainFrame(wx.Frame):
         self.new_group = uuid.uuid4().hex    # grupo da fila para a sessão nova ainda sem id
         self.queue = scheduled.Queue()
         self.running_item = None             # mensagem da fila em andamento
+        self._update_offered = None          # versão nova já mostrada nesta abertura
         self.limit_tracker = limits.LimitTracker()
         self.compacting = False              # /compact em andamento
         self.context = None                  # (tokens, porcentagem) da conversa, medido a cada resposta
@@ -553,9 +554,8 @@ class MainFrame(wx.Frame):
         checked = self.config.get("models_checked") or 0
         if datetime.datetime.now().timestamp() - checked > 7 * 86400:
             wx.CallLater(8000, lambda: self and self.refresh_models(False))
-        # Versão nova no GitHub: confere ao abrir, no máximo uma vez por dia.
-        if updater.due(self.config.get("update_checked_at"), datetime.datetime.now().timestamp()):
-            wx.CallLater(5000, lambda: self and self.check_updates(False))
+        # Versão nova no GitHub: confere a cada abertura e, com o app aberto, a cada hora.
+        wx.CallLater(5000, lambda: self and self.check_updates(False))
 
     # ---------- montagem ----------
 
@@ -2216,8 +2216,14 @@ class MainFrame(wx.Frame):
     # ---------- atualização ----------
 
     def check_updates(self, manual):
-        """Consulta as releases do GitHub em segundo plano. Automática: no
-        máximo uma vez por dia e calada se não há nada novo."""
+        """Consulta as releases do GitHub em segundo plano. Automática: ao abrir
+        e depois a cada hora, calada se não há nada novo."""
+        if not manual:
+            # Próxima checagem automática daqui a uma hora, aconteça o que acontecer agora.
+            wx.CallLater(updater.CHECK_EVERY_HOURS * 3600 * 1000, lambda: self and self.check_updates(False))
+            # Não interrompe uma resposta em andamento; a da próxima hora pega.
+            if self.state != "Pronto":
+                return
         if getattr(self, "_update_busy", False):
             return
         self._update_busy = True
@@ -2241,8 +2247,12 @@ class MainFrame(wx.Frame):
             if manual:
                 self.announce(f"Você já usa a versão mais nova, {formatting.VERSION}.")
             return
-        if not manual and self.config.get("update_skip") == release.version:
-            return
+        if not manual:
+            # Já ofereceu esta versão nesta abertura (ou a pessoa pediu para não avisar):
+            # não repete a cada hora.
+            if self.config.get("update_skip") == release.version or self._update_offered == release.version:
+                return
+        self._update_offered = release.version
         self.offer_update(release, manual)
 
     def offer_update(self, release, manual):
@@ -2260,7 +2270,7 @@ class MainFrame(wx.Frame):
             webbrowser.open(release.url)
         elif not manual:
             ask = wx.MessageDialog(self, f"Você não instalou a versão {release.version} agora.\n\n"
-                                   "Talvez mais tarde: o app avisa de novo amanhã.\n"
+                                   "Talvez mais tarde: o app avisa de novo na próxima vez que você abrir.\n"
                                    "Não me avise mais sobre essa versão: só volta a avisar quando sair outra. "
                                    "Em Ajuda, Verificar atualizações, você ainda pode instalar quando quiser.",
                                    formatting.APP_NAME, wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION)

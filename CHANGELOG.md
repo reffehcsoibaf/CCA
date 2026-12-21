@@ -4,6 +4,10 @@ Versões no formato `ano.mês.dia.dígito` (o dígito começa em 0 e sobe se hou
 
 Cada versão é publicada como release no GitHub, sempre marcada como Latest. A tag e o título da release são o próprio número. O número também fica em `VERSION` no `formatting.py` e aparece no título da janela.
 
+## 2026.12.21.0
+
+Modelos novos aparecem sozinhos. A lista de modelos vem do Claude Code que acompanha o pacote `claude-agent-sdk`, e o pacote antigo não conhecia o Opus 5.6 nem o Sonnet 5.6 (nem o Fable 5.2); "Atualizar lista de modelos" só repetia o que ele sabia. Agora o `abrir.cmd` atualiza o `claude-agent-sdk` uma vez por dia ao abrir (falha de rede é ignorada), e o CCA refaz a lista de modelos sempre que a versão do pacote muda, avisando os novos.
+
 ## 2026.12.19.2
 
 Corrigido: ao abrir pelo `abrir.cmd` (ou pelo CCA-Setup.exe), um terminal ficava aberto depois de fechar o CCA. O arquivo se reabria com `start`, que roda `.cmd` como `cmd /K`; agora usa `cmd /c`, e o console some quando o script termina.

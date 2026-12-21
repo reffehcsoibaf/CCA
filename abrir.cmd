@@ -43,6 +43,7 @@ if errorlevel 1 goto faltam_pacotes
 
 :abrir
 if /i "%PYEXE%"=="%PROPRIO%" call :ajustar_pth
+call :atualizar_sdk
 for %%i in ("%PYEXE%") do set "PYWEXE=%%~dpipythonw.exe"
 if not exist "%PYWEXE%" set "PYWEXE=%PYEXE%"
 start "" "%PYWEXE%" app.py
@@ -71,4 +72,17 @@ exit /b
 >> "%~1" echo .
 >> "%~1" echo %~dp0
 >> "%~1" echo import site
+exit /b
+
+:atualizar_sdk
+rem Uma vez por dia atualiza o claude-agent-sdk: e ele que traz o Claude Code embutido, e
+rem a lista de modelos (Opus, Sonnet...) so conhece os modelos que esse Claude Code conhece.
+rem Falha de rede ou de gravacao e ignorada; o CCA abre do mesmo jeito.
+set "ULTIMO="
+if exist "%PASTA%\sdk-verificado.txt" set /p ULTIMO=<"%PASTA%\sdk-verificado.txt"
+if "%ULTIMO%"=="%DATE%" exit /b
+"%PYEXE%" -m pip install -U -q --disable-pip-version-check claude-agent-sdk >nul 2>nul
+if errorlevel 1 exit /b
+if not exist "%PASTA%" mkdir "%PASTA%"
+> "%PASTA%\sdk-verificado.txt" echo %DATE%
 exit /b

@@ -64,6 +64,14 @@ def find_cli():
     return shutil.which("claude")
 
 
+def sdk_version():
+    try:
+        from importlib.metadata import version
+        return version("claude-agent-sdk")
+    except Exception:
+        return ""
+
+
 def log_path():
     return os.path.join(os.path.dirname(sessions.config_path()), "registro.txt")
 
@@ -551,9 +559,13 @@ class MainFrame(wx.Frame):
         if self.queue.items:
             wx.CallLater(3000, self._announce_queue_at_start)
         # A Anthropic lança modelos novos: confere a lista uma vez por semana.
+        # Também confere quando o Claude Code embutido mudou (o abrir.cmd atualiza o
+        # claude-agent-sdk todo dia), pois é ele que conhece os modelos novos.
         checked = self.config.get("models_checked") or 0
-        if datetime.datetime.now().timestamp() - checked > 7 * 86400:
-            wx.CallLater(8000, lambda: self and self.refresh_models(False))
+        sdk = sdk_version()
+        if (datetime.datetime.now().timestamp() - checked > 7 * 86400
+                or sdk != self.config.get("models_sdk")):
+            wx.CallLater(8000, lambda: self and self.refresh_models(False, sdk=sdk))
         # Versão nova no GitHub: confere a cada abertura e, com o app aberto, a cada hora.
         wx.CallLater(5000, lambda: self and self.check_updates(False))
 
@@ -724,7 +736,7 @@ class MainFrame(wx.Frame):
         refresh = menu.Append(wx.ID_ANY, "&Atualizar lista de modelos")
         self.Bind(wx.EVT_MENU, lambda e: self.refresh_models(True), id=refresh.GetId())
 
-    def refresh_models(self, announce, done=None):
+    def refresh_models(self, announce, done=None, sdk=None):
         """Pergunta ao Claude Code quais modelos a conta tem. Sem `announce`
         (a checagem semanal ao abrir), só fala se aparecer modelo novo."""
         if not self.cli:
@@ -739,11 +751,11 @@ class MainFrame(wx.Frame):
                 models, error = fetch_models(self.cli, os.path.dirname(os.path.abspath(__file__))), None
             except Exception as exc:
                 models, error = [], str(exc)
-            wx.CallAfter(self._models_ready, models, error, announce, done)
+            wx.CallAfter(self._models_ready, models, error, announce, done, sdk or sdk_version())
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _models_ready(self, models, error, announce, done):
+    def _models_ready(self, models, error, announce, done, sdk=""):
         if not self:
             return
         if error or not models:
@@ -754,6 +766,7 @@ class MainFrame(wx.Frame):
         old = {m[0] for m in self.config.get("models") or []}
         self.config["models"] = [list(m) for m in models]
         self.config["models_checked"] = datetime.datetime.now().timestamp()
+        self.config["models_sdk"] = sdk
         self.save_config()
         self._fill_model_menu()
         labels = dict(formatting.model_choices(models))

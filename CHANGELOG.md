@@ -4,6 +4,12 @@ Versões no formato `ano.mês.dia.dígito` (o dígito começa em 0 e sobe se hou
 
 Cada versão é publicada como release no GitHub, sempre marcada como Latest. A tag e o título da release são o próprio número. O número também fica em `VERSION` no `formatting.py` e aparece no título da janela.
 
+## 2026.12.22.0
+
+Corrigido: ao fim da compactação da conversa, o leitor de tela falava de novo a última resposta inteira (com "Ler a resposta inteira" ligado). Agora o CCA só lê uma resposta que acabou de chegar.
+
+Menos mensagens em inglês. Os modelos 5.6 passaram a escrever em inglês, com frequência, a descrição dos comandos que o leitor de tela fala. O CCA agora pede ao Claude, ao abrir a conversa, que escreva em português as descrições, os avisos de andamento, as perguntas e os pedidos a subagentes. As ações das ferramentas ToolSearch, TaskStop e ListAgents também passaram a ser faladas em português.
+
 ## 2026.12.21.0
 
 Modelos novos aparecem sozinhos. A lista de modelos vem do Claude Code que acompanha o pacote `claude-agent-sdk`, e o pacote antigo não conhecia o Opus 5.6 nem o Sonnet 5.6 (nem o Fable 5.2); "Atualizar lista de modelos" só repetia o que ele sabia. Agora o `abrir.cmd` atualiza o `claude-agent-sdk` uma vez por dia ao abrir (falha de rede é ignorada), e o CCA refaz a lista de modelos sempre que a versão do pacote muda, avisando os novos.

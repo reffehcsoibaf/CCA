@@ -13,7 +13,7 @@ from claude_agent_sdk.types import (
     ToolPermissionContext,
 )
 
-from worker import AgentWorker, Answer
+from worker import INSTRUCOES_IDIOMA, AgentWorker, Answer
 
 
 class Recorder:
@@ -128,7 +128,8 @@ def test_streams_text_and_finishes(setup):
     assert client.queries == ["oi"]
     assert client.options.cwd == r"C:\proj" and client.options.resume is None
     assert client.options.include_partial_messages is True
-    assert client.options.system_prompt == {"type": "preset", "preset": "claude_code"}
+    assert client.options.system_prompt == {"type": "preset", "preset": "claude_code",
+                                            "append": INSTRUCOES_IDIOMA}
     assert worker.session_id == "sess-1"
 
 

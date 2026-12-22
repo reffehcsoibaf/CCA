@@ -537,6 +537,7 @@ class MainFrame(wx.Frame):
         self._update_offered = None          # versão nova já mostrada nesta abertura
         self.limit_tracker = limits.LimitTracker()
         self.compacting = False              # /compact em andamento
+        self.new_answer = False              # chegou texto do Claude ainda não lido no "Pronto"
         self.context = None                  # (tokens, porcentagem) da conversa, medido a cada resposta
         self.context_max = 0                 # limite de tokens da conversa
         self.skip_auto = False               # já compactou sozinho neste estouro
@@ -1104,6 +1105,7 @@ class MainFrame(wx.Frame):
         return formatting.item_label(role, index + 1, text, links.summary(self._links(index)))
 
     def ev_assistant_text(self, turn, text):
+        self.new_answer = True
         index = self.turn_items.get(turn)
         if index is None:
             self.items.append(["assistant", text])
@@ -1139,9 +1141,13 @@ class MainFrame(wx.Frame):
         else:
             self.set_state(state)
             spoken = state
-            if self.config.get("speak_answer") and self.items and self.items[-1][0] == "assistant":
+            # Só a resposta que acabou de chegar: a compactação e os comandos sem
+            # resposta terminam com a anterior ainda no fim da lista.
+            if (self.config.get("speak_answer") and self.new_answer and not self.compacting
+                    and self.items and self.items[-1][0] == "assistant"):
                 spoken += ". " + markup.announce(self.items[-1][1])
             sound = "pronto"
+        self.new_answer = False
         if self.config.get("sound_done"):
             feedback.play(sound)
         if self.config.get("speak_steps") or self.config.get("speak_answer"):

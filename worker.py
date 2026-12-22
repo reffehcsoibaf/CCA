@@ -98,6 +98,16 @@ _ERROR_TEXT = {
 }
 
 
+# O leitor de tela fala a descrição de cada comando. Os modelos 5.6 passaram a
+# escrevê-la em inglês com frequência.
+INSTRUCOES_IDIOMA = (
+    "A interface é o CCA, usada com leitor de tela em português do Brasil, e ela fala em voz alta "
+    "o que você escreve. Escreva sempre em português do Brasil o campo description das ferramentas "
+    "Bash, PowerShell, Agent e afins, as mensagens curtas de andamento entre as ações, as perguntas "
+    "do AskUserQuestion com suas opções e os pedidos feitos a subagentes, para que eles também "
+    "descrevam as ações em português. Só use outro idioma se o usuário pedir.")
+
+
 class AgentWorker:
     def __init__(self, emit, client_factory=ClaudeSDKClient, cli_path=None,
                  permission_mode="default", model="", effort="", chrome=False, navegador=None, navegador_ligado=True):
@@ -192,8 +202,9 @@ class AgentWorker:
             return
         system_prompt = {"type": "preset", "preset": "claude_code"}
         mcp_servers, allowed = {}, []
+        system_prompt["append"] = INSTRUCOES_IDIOMA
         if self._navegador is not None and self._navegador_ligado:
-            system_prompt["append"] = nav_mod.INSTRUCOES
+            system_prompt["append"] += "\n\n" + nav_mod.INSTRUCOES
             mcp_servers[nav_mod.NOME_SERVIDOR] = nav_mod.criar_servidor(self._navegador)
             allowed = list(nav_mod.LIBERADAS)
         options = ClaudeAgentOptions(

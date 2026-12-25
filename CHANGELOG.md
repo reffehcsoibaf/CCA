@@ -4,6 +4,18 @@ Versões no formato `ano.mês.dia.dígito` (o dígito começa em 0 e sobe se hou
 
 Cada versão é publicada como release no GitHub, sempre marcada como Latest. A tag e o título da release são o próprio número. O número também fica em `VERSION` no `formatting.py` e aparece no título da janela.
 
+## 2026.12.25.0
+
+Várias sessões ao mesmo tempo. Trocar de sessão, ou abrir uma nova com Ctrl+N, não interrompe mais a resposta em andamento: cada sessão tem o próprio Claude Code e continua trabalhando em segundo plano. Antes, a troca desconectava e a resposta se perdia.
+
+Ao voltar para uma sessão que está trabalhando, o CCA fala há quanto tempo ela está respondendo e qual foi a última ação, e o título da janela mostra essa ação.
+
+Alt+R abre o andamento das sessões: uma lista com as sessões abertas e um campo de detalhes; Enter vai para a sessão escolhida. Alt+P leva até a sessão que está esperando uma permissão ou resposta sua.
+
+As sessões em segundo plano não falam cada passo: avisam quando terminam, quando dão erro ou quando precisam de você. Quando uma delas termina, o processo dela é encerrado, e um comando que o Claude tenha deixado rodando nela para junto.
+
+Também: a fila de mensagens agendadas envia na sessão certa sem tirar você da que está na tela; o navegador interno é usado por uma sessão de cada vez; o CCA avisa quando duas sessões trabalham na mesma pasta e pede confirmação para fechar enquanto alguma está trabalhando. O limite de uso é um só para todas.
+
 ## 2026.12.22.0
 
 Corrigido: ao fim da compactação da conversa, o leitor de tela falava de novo a última resposta inteira (com "Ler a resposta inteira" ligado). Agora o CCA só lê uma resposta que acabou de chegar.

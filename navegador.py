@@ -187,13 +187,26 @@ class Navegador:
 
     def __init__(self, pasta_perfil, ao_pedir_ajuda=None, ao_terminar_ajuda=None, atraso_ajuda=1500):
         self.pasta_perfil = pasta_perfil
-        self._ao_pedir_ajuda = ao_pedir_ajuda or (lambda motivo: None)
+        self._ao_pedir_ajuda = ao_pedir_ajuda or (lambda motivo, dono: None)
         self._ao_terminar_ajuda = ao_terminar_ajuda or (lambda resultado: None)
         self._atraso_ajuda = atraso_ajuda
         self.janela = None
         self.navegando = False
         self.ultimo_erro = ""
         self._ajuda = None   # concurrent.futures.Future enquanto o usuário ajuda
+        self.dono = None     # sessão que está usando o navegador (há um só para todas)
+
+    def reservar(self, dono):
+        """True se `dono` pode usar o navegador; ele fica reservado até liberar."""
+        if self.dono is None:
+            self.dono = dono
+        return self.dono is dono
+
+    def liberar(self, dono):
+        if self.dono is dono:
+            if self.ajuda_pendente():
+                self.terminar_ajuda("cancelado")
+            self.dono = None
 
     # ---- ponte thread do worker -> thread da interface ----
 
@@ -245,7 +258,9 @@ class Navegador:
     def ui_pedir_ajuda(self, motivo, futuro):
         janela = self._garantir()
         self._ajuda = futuro
-        self._ao_pedir_ajuda(motivo)
+        # False: o pedido é de uma sessão que não está na tela; a janela não toma o
+        # foco agora e é mostrada quando o usuário for até a sessão (Alt+P).
+        mostrar = self._ao_pedir_ajuda(motivo, self.dono) is not False
         janela.motivo.SetLabel(motivo)
         janela.SetTitle("Navegador do CCA: " + motivo)
         janela.mostrar_barra(True)
@@ -258,7 +273,8 @@ class Navegador:
             janela.web.SetFocus()
 
         # Dá tempo de o leitor de telas falar o motivo antes de a janela tomar o foco.
-        wx.CallLater(self._atraso_ajuda, aparecer)
+        if mostrar:
+            wx.CallLater(self._atraso_ajuda, aparecer)
 
     def terminar_ajuda(self, resultado):
         futuro, self._ajuda = self._ajuda, None
@@ -394,7 +410,7 @@ class Navegador:
         return "O usuário cancelou: ele não vai fazer essa etapa. Não insista."
 
 
-def criar_servidor(navegador):
+def criar_servidor(navegador, dono=None):
     """Servidor MCP do SDK com as ferramentas do navegador interno."""
     from claude_agent_sdk import create_sdk_mcp_server, tool
 
@@ -404,8 +420,16 @@ def criar_servidor(navegador):
     def erro(exc):
         return {"content": [{"type": "text", "text": f"Erro no navegador interno: {exc}"}], "is_error": True}
 
+    def ocupado():
+        if navegador.reservar(dono):
+            return None
+        return {"content": [{"type": "text", "text": "O navegador interno está em uso por outra sessão do CCA."
+                             " Siga sem ele ou avise o usuário e tente depois."}], "is_error": True}
+
     @tool("abrir", "Abre um endereço no navegador interno e espera a página carregar.", {"url": str})
     async def abrir(args):
+        if recusa := ocupado():
+            return recusa
         try:
             return resposta(await navegador.abrir(args["url"]))
         except Exception as exc:  # noqa: BLE001
@@ -414,6 +438,8 @@ def criar_servidor(navegador):
     @tool("ler_pagina", "Lê o texto da página atual do navegador interno. Para páginas longas,"
           " use 'inicio' (posição do caractere) para continuar de onde parou.", {"inicio": int})
     async def ler_pagina(args):
+        if recusa := ocupado():
+            return recusa
         try:
             return resposta(await navegador.ler_pagina(args.get("inicio", 0)))
         except Exception as exc:  # noqa: BLE001
@@ -422,6 +448,8 @@ def criar_servidor(navegador):
     @tool("listar_elementos", "Lista links, botões e campos visíveis da página, cada um com um número"
           " para usar em clicar e preencher. Os números mudam a cada chamada.", {})
     async def listar_elementos(args):
+        if recusa := ocupado():
+            return recusa
         try:
             return resposta(await navegador.listar_elementos())
         except Exception as exc:  # noqa: BLE001
@@ -430,6 +458,8 @@ def criar_servidor(navegador):
     @tool("clicar", "Clica no elemento de número N da última listar_elementos e espera a página.",
           {"numero": int})
     async def clicar(args):
+        if recusa := ocupado():
+            return recusa
         try:
             return resposta(await navegador.clicar(args["numero"]))
         except Exception as exc:  # noqa: BLE001
@@ -439,6 +469,8 @@ def criar_servidor(navegador):
           " da opção; em caixas de seleção, 'sim' ou 'não'. Não preenche senhas.",
           {"numero": int, "texto": str})
     async def preencher(args):
+        if recusa := ocupado():
+            return recusa
         try:
             return resposta(await navegador.preencher(args["numero"], args["texto"]))
         except Exception as exc:  # noqa: BLE001
@@ -446,6 +478,8 @@ def criar_servidor(navegador):
 
     @tool("rolar", "Rola a página: 'baixo', 'cima', 'inicio' ou 'fim'.", {"direcao": str})
     async def rolar(args):
+        if recusa := ocupado():
+            return recusa
         try:
             return resposta(await navegador.rolar(args.get("direcao", "baixo")))
         except Exception as exc:  # noqa: BLE001
@@ -455,6 +489,8 @@ def criar_servidor(navegador):
           " (login, senha, captcha, código). Diga o motivo em uma frase. Só volta quando ele terminar.",
           {"motivo": str})
     async def pedir_ajuda(args):
+        if recusa := ocupado():
+            return recusa
         try:
             return resposta(await navegador.pedir_ajuda(args["motivo"]))
         except Exception as exc:  # noqa: BLE001

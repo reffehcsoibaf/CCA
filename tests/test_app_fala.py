@@ -1,30 +1,29 @@
 """O que o CCA fala ao fim de cada turno. Não abre janela: ev_done roda num
 objeto de mentira."""
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import app
+from session_state import Session
 
 
-def janela(**extra):
+def janela(new_answer=False, compacting=False):
     falas = []
     fake = MagicMock()
     fake.config = {"speak_steps": True, "speak_answer": True, "sound_done": False, "compact_mode": "remind"}
-    fake.items = [["user", "oi"], ["assistant", "Resposta anterior."]]
+    sessao = Session(r"C:\proj")
+    sessao.items = [["user", "oi"], ["assistant", "Resposta anterior."]]
+    sessao.compacting = compacting
+    sessao.new_answer = new_answer
+    fake.current = sessao
     fake.speaker.speak = lambda text, **k: falas.append(text)
     fake.announce = falas.append
-    fake.compacting = False
-    fake.new_answer = False
-    fake.pending_title = None
     fake.session_entries = []
-    for nome, valor in extra.items():
-        setattr(fake, nome, valor)
     return fake, falas
 
 
 def terminar(fake):
-    app.MainFrame.ev_done(fake, "Pronto", None, None)
+    app.MainFrame.ev_done(fake, fake.current, "Pronto", None, None)
 
 
 def test_resposta_nova_e_lida_uma_vez():

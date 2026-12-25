@@ -175,6 +175,17 @@ class AgentWorker:
     def set_navegador(self, enabled):
         return self.submit(self._set_navegador(enabled))
 
+    def release(self):
+        """Encerra o Claude Code desta sessão para liberar memória; a próxima
+        mensagem abre outro, retomando a mesma sessão."""
+        return self.submit(self._disconnect())
+
+    def shutdown(self):
+        """Como close, mas sem fazer a interface esperar."""
+        fut = self.submit(self._disconnect())
+        fut.add_done_callback(lambda _: self._loop.call_soon_threadsafe(self._loop.stop))
+        return fut
+
     def close(self):
         fut = self.submit(self._disconnect())
         try:
@@ -205,7 +216,7 @@ class AgentWorker:
         system_prompt["append"] = INSTRUCOES_IDIOMA
         if self._navegador is not None and self._navegador_ligado:
             system_prompt["append"] += "\n\n" + nav_mod.INSTRUCOES
-            mcp_servers[nav_mod.NOME_SERVIDOR] = nav_mod.criar_servidor(self._navegador)
+            mcp_servers[nav_mod.NOME_SERVIDOR] = nav_mod.criar_servidor(self._navegador, dono=self)
             allowed = list(nav_mod.LIBERADAS)
         options = ClaudeAgentOptions(
             # Sem isto o SDK abre o Claude Code com instrução de sistema vazia,
@@ -242,7 +253,9 @@ class AgentWorker:
         try:
             await self._ensure_client()
         except Exception as exc:
-            self._emit("error", text=f"Não consegui iniciar o Claude: {exc}")
+            # "done" com erro, e não só "error": o turno acabou e a janela precisa saber.
+            self._emit("done", state="Pronto", session_id=self._session_id,
+                       error=f"Não consegui iniciar o Claude: {exc}")
             return
         self._turn += 1
         self._committed = ""
@@ -253,7 +266,10 @@ class AgentWorker:
             await self._client.query(text)
         except Exception as exc:
             self._in_flight -= 1
-            self._emit("error", text=f"Falha ao enviar: {exc}")
+            if self._in_flight:
+                self._emit("error", text=f"Falha ao enviar: {exc}")
+            else:
+                self._emit("done", state="Pronto", session_id=self._session_id, error=f"Falha ao enviar: {exc}")
 
     async def _interrupt(self):
         self._cancel_pending()

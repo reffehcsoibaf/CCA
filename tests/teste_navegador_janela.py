@@ -64,7 +64,7 @@ def main():
     app.SetExitOnFrameDelete(False)
     principal = wx.Frame(None, title="principal")
     eventos = []
-    nav = navegador.Navegador(os.path.join(TMP, "perfil"), ao_pedir_ajuda=lambda m: eventos.append(("ajuda", m)),
+    nav = navegador.Navegador(os.path.join(TMP, "perfil"), ao_pedir_ajuda=lambda m, dono: eventos.append(("ajuda", m)),
                               ao_terminar_ajuda=lambda r: eventos.append(("fim", r)), atraso_ajuda=100)
 
     def trabalho():

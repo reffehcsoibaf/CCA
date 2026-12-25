@@ -3,10 +3,11 @@ conversar com o Claude Code pelo Claude Agent SDK.
 
 Atalhos: Alt+1 sessões por pasta, Alt+2 conversa, Alt+3 mensagem, Alt+P reabre
 a pergunta do Claude, Alt+T pasta de trabalho, Alt+S liga e desliga a fala automática,
-Alt+L limite de uso, Alt+F fila de mensagens agendadas, Ctrl+vírgula
+Alt+L limite de uso, Alt+R andamento das sessões, Alt+F fila de mensagens agendadas, Ctrl+vírgula
 configurações, Ctrl+N nova sessão, F2 renomear, Ctrl+M mover sessão para
 outra pasta, Ctrl+Q sair, Escape interrompe a resposta."""
 
+import concurrent.futures
 import datetime
 import json
 import os
@@ -14,7 +15,6 @@ import shutil
 import subprocess
 import tempfile
 import threading
-import uuid
 import webbrowser
 import zipfile
 
@@ -28,15 +28,15 @@ import links
 import markup
 import navegador
 import scheduled
+import session_state
 import sessions
 import subjects
 import transfer
 import updater
+from session_state import NEW_SESSION_TITLE, READY_STATES, Session
 from worker import OTHER, AgentWorker, Answer, fetch_models
 
 NL = chr(10)
-NEW_SESSION_TITLE = "Nova sessão"
-
 DEFAULTS = {
     "permission_mode": "default",
     "model": "",
@@ -397,6 +397,53 @@ class QueueDialog(wx.Dialog):
             self.speaker.speak(formatting.move_text(index, target, len(self.queue)), interrupt=True)
 
 
+class ActivityDialog(wx.Dialog):
+    """Alt+R: as sessões com atividade. A lista resume cada uma; o campo abaixo
+    mostra a pergunta pendente e as últimas ações. Enter vai para a sessão."""
+
+    def __init__(self, parent, entries):
+        super().__init__(parent, title="Andamento das sessões", size=(760, 500),
+                         style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        self.entries = [s for s, _ in entries]
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(wx.StaticText(self, label="&Sessões com atividade"), 0, wx.LEFT | wx.TOP, 5)
+        self.list = wx.ListBox(self, choices=[session_state.list_label(s, current) for s, current in entries],
+                               style=wx.LB_SINGLE)
+        sizer.Add(self.list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 5)
+        sizer.Add(wx.StaticText(self, label="&Detalhes"), 0, wx.LEFT | wx.TOP, 5)
+        self.text = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_READONLY, name="Detalhes")
+        sizer.Add(self.text, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 5)
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        go = wx.Button(self, label="&Ir para a sessão")
+        go.Bind(wx.EVT_BUTTON, lambda e: self.EndModal(wx.ID_OK))
+        row.Add(go, 0, wx.RIGHT, 5)
+        row.Add(wx.Button(self, wx.ID_CANCEL, "&Fechar"), 0)
+        sizer.Add(row, 0, wx.ALL | wx.ALIGN_RIGHT, 5)
+        self.SetSizer(sizer)
+        self.SetEscapeId(wx.ID_CANCEL)
+        self.list.Bind(wx.EVT_LISTBOX, lambda e: self._details())
+        self.list.Bind(wx.EVT_LISTBOX_DCLICK, lambda e: self.EndModal(wx.ID_OK))
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
+        self.list.SetSelection(0)
+        self._details()
+        self.list.SetFocus()
+
+    def _on_key(self, event):
+        if (wx.Window.FindFocus() is self.list and not event.HasAnyModifiers()
+                and event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER)):
+            self.EndModal(wx.ID_OK)
+            return
+        event.Skip()
+
+    def chosen(self):
+        index = self.list.GetSelection()
+        return self.entries[index] if index != wx.NOT_FOUND else None
+
+    def _details(self):
+        if self.chosen():
+            self.text.SetValue(session_state.details_text(self.chosen()))
+
+
 class SettingsDialog(wx.Dialog):
     def __init__(self, parent, config, cwd, models):
         super().__init__(parent, title="Configurações")
@@ -495,7 +542,31 @@ class SettingsDialog(wx.Dialog):
         }
 
 
+def _of_current(name):
+    """Atributo da sessão que está na tela."""
+    return property(lambda self: getattr(self.current, name),
+                    lambda self, value: setattr(self.current, name, value))
+
+
 class MainFrame(wx.Frame):
+    worker = _of_current("worker")
+    session_title = _of_current("session_title")
+    session_cwd = _of_current("session_cwd")
+    new_group = _of_current("new_group")
+    pending_title = _of_current("pending_title")
+    state = _of_current("state")
+    items = _of_current("items")
+    turn_items = _of_current("turn_items")
+    item_files = _of_current("item_files")
+    turn_files = _of_current("turn_files")
+    dirty = _of_current("dirty")
+    request = _of_current("request")
+    context = _of_current("context")
+    context_max = _of_current("context_max")
+    skip_auto = _of_current("skip_auto")
+    reminded_at = _of_current("reminded_at")
+    compacting = _of_current("compacting")
+
     def __init__(self):
         super().__init__(None, title=formatting.APP_NAME, size=(900, 750))
         self.config = dict(DEFAULTS)
@@ -509,41 +580,20 @@ class MainFrame(wx.Frame):
         self.cli = find_cli()
         self.speaker = feedback.Speaker()
         feedback.ensure_sounds()
-        self.last_spoken_state = None
         self.navegador = navegador.Navegador(
             os.path.join(os.path.dirname(sessions.config_path()), "navegador"),
             ao_pedir_ajuda=self.ajuda_pedida, ao_terminar_ajuda=self.ajuda_terminada)
-        self.worker = AgentWorker(self._post, cli_path=self.cli,
-                                  navegador=self.navegador,
-                                  navegador_ligado=bool(self.config.get("navegador")),
-                                  permission_mode=self.config["permission_mode"],
-                                  model=self.config["model"], effort=self.config["effort"],
-                                  chrome=bool(self.config.get("chrome")))
-        self.session_title = NEW_SESSION_TITLE
-        self.state = "Pronto"
-        self.items = []          # [papel, texto]
-        self.turn_items = {}     # turno do worker -> índice do item
-        self.item_files = {}     # índice do item -> arquivos que o Claude criou ou editou
-        self.turn_files = {}     # turno do worker -> esses arquivos, antes do texto chegar
-        self.dirty = set()
+        # Cada sessão tem o seu Claude Code: a da tela e as que trabalham em segundo plano.
+        self.background = []
+        self.current = self._make_session(self.cwd)
         self.flush_pending = False
         self.session_entries = []
-        self.request = None
         self.request_dialog = None
-        self.session_cwd = self.cwd
-        self.new_group = uuid.uuid4().hex    # grupo da fila para a sessão nova ainda sem id
         self.queue = scheduled.Queue()
         self.running_item = None             # mensagem da fila em andamento
         self._update_offered = None          # versão nova já mostrada nesta abertura
         self.limit_tracker = limits.LimitTracker()
-        self.compacting = False              # /compact em andamento
-        self.new_answer = False              # chegou texto do Claude ainda não lido no "Pronto"
-        self.context = None                  # (tokens, porcentagem) da conversa, medido a cada resposta
-        self.context_max = 0                 # limite de tokens da conversa
-        self.skip_auto = False               # já compactou sozinho neste estouro
-        self.reminded_at = 0                 # tamanho no último lembrete de compactar
         self.limited_until = self.config.get("limit_resets_at") or None
-        self.pending_title = None            # nome dado à sessão nova antes de ela existir
         self.queued_rows = []                # mensagens agendadas mostradas no fim da conversa
 
         self._build()
@@ -605,6 +655,8 @@ class MainFrame(wx.Frame):
         self.chrome_item = claude.AppendCheckItem(wx.ID_ANY, "Na&vegar pelo Chrome (extensão Claude in Chrome)")
         self.chrome_item.Check(bool(self.config.get("chrome")))
         self.id_compact = claude.Append(wx.ID_ANY, "Com&pactar a conversa…\tCtrl+K").GetId()
+        self.id_activity = claude.Append(wx.ID_ANY, "Andamento das sessõe&s\tAlt+R").GetId()
+        self.Bind(wx.EVT_MENU, lambda e: self.show_activity(), id=self.id_activity)
         self.id_context = claude.Append(wx.ID_ANY, "&Tamanho da conversa").GetId()
         self.id_usage = claude.Append(wx.ID_ANY, "Consultar &limite de uso\tAlt+L").GetId()
         self.id_queue = claude.Append(wx.ID_ANY, "Fila de mensagens a&gendadas…\tAlt+F").GetId()
@@ -803,7 +855,8 @@ class MainFrame(wx.Frame):
         self.config["permission_mode"] = mode
         self.mode_items[mode].Check()
         self.save_config()
-        self.worker.set_permission_mode(mode)
+        for session in self.sessions_open():
+            session.worker.set_permission_mode(mode)
         if announce:
             self.announce("Modo de permissão: " + formatting.choice_label(formatting.PERMISSION_MODES, mode))
 
@@ -812,7 +865,8 @@ class MainFrame(wx.Frame):
         if model in self.model_items:
             self.model_items[model].Check()
         self.save_config()
-        self.worker.set_model(model)
+        for session in self.sessions_open():
+            session.worker.set_model(model)
         if announce:
             text = "Modelo: " + formatting.choice_label(self.model_choices(), model)
             if self.items:
@@ -825,7 +879,8 @@ class MainFrame(wx.Frame):
         self.config["effort"] = effort
         self.effort_items[effort].Check()
         self.save_config()
-        self.worker.set_effort(effort)
+        for session in self.sessions_open():
+            session.worker.set_effort(effort)
         if announce:
             self.announce("Esforço: " + formatting.choice_label(formatting.EFFORTS, effort)
                           + ". Vale a partir da próxima mensagem.")
@@ -837,7 +892,8 @@ class MainFrame(wx.Frame):
         self.config["navegador"] = bool(on)
         self.navegador_item.Check(bool(on))
         self.save_config()
-        self.worker.set_navegador(on)
+        for session in self.sessions_open():
+            session.worker.set_navegador(on)
         if announce:
             self.announce(
                 "Navegador interno ligado. O Claude abre os sites nele, sem precisar do Chrome. Vale a"
@@ -852,16 +908,27 @@ class MainFrame(wx.Frame):
             return
         self.announce("Navegador interno aberto. Para voltar ao CCA, feche a janela do navegador.")
 
-    def ajuda_pedida(self, motivo):
-        """O Claude precisa de você no navegador: avisa antes de a janela tomar o foco."""
+    def ajuda_pedida(self, motivo, dono):
+        """O Claude precisa de você no navegador: avisa antes de a janela tomar o foco.
+        Devolve False se for outra sessão, para a janela esperar você ir até ela."""
         if self.config.get("sound_attention"):
             feedback.play("atencao")
+        session = next((s for s in self.sessions_open() if s.worker is dono), None)
+        if session is not None and session is not self.current:
+            session.help_reason = motivo
+            texto = f"Sessão {session.session_title} precisa de você no navegador: {motivo}. Alt+P leva até ela."
+            self.set_status(texto)
+            self.speaker.speak(texto, interrupt=True)
+            return False
         texto = ("O Claude precisa da sua ajuda no navegador: " + motivo
                  + ". A janela vai abrir. Quando terminar, aperte Control Enter ou ative Pronto, continuar.")
         self.set_status(texto)
         self.speaker.speak(texto, interrupt=True)
+        return True
 
     def ajuda_terminada(self, resultado):
+        for session in self.sessions_open():
+            session.help_reason = None
         self.set_status("Navegador: " + ("pronto, continuando." if resultado == "pronto" else "cancelado."))
         self.Raise()
         self.msg.SetFocus()
@@ -873,7 +940,8 @@ class MainFrame(wx.Frame):
         self.config["chrome"] = bool(on)
         self.chrome_item.Check(bool(on))
         self.save_config()
-        self.worker.set_chrome(on)
+        for session in self.sessions_open():
+            session.worker.set_chrome(on)
         if announce:
             self.announce(
                 "Navegação pelo Chrome ligada. Deixe o Chrome aberto, com a extensão Claude in Chrome"
@@ -959,52 +1027,174 @@ class MainFrame(wx.Frame):
         self.SetTitle(formatting.window_title(self.state, self.session_title))
 
     def set_state(self, state):
-        self.state = state
-        self._update_title()
-        self.set_status(state)
+        self._set_state(self.current, state)
+
+    def _set_state(self, session, state):
+        session.state = state
+        if session is self.current:
+            self._update_title()
+            self.set_status(state)
 
     def set_status(self, text):
         self.SetStatusText(text)
 
+    # ---------- sessões abertas ao mesmo tempo ----------
+
+    def _make_session(self, cwd, title=NEW_SESSION_TITLE, group=None):
+        session = Session(cwd, title, group)
+        session.worker = AgentWorker(lambda name, **data: self._post(session, name, **data), cli_path=self.cli,
+                                     navegador=self.navegador,
+                                     navegador_ligado=bool(self.config.get("navegador")),
+                                     permission_mode=self.config["permission_mode"],
+                                     model=self.config["model"], effort=self.config["effort"],
+                                     chrome=bool(self.config.get("chrome")))
+        return session
+
+    def sessions_open(self):
+        return [self.current] + self.background
+
+    def other_session(self, session_id):
+        return next((s for s in self.background if session_id and s.worker.session_id == session_id), None)
+
+    def _discard(self, session):
+        """Encerra o Claude Code da sessão; o que ela ainda mandar é ignorado."""
+        session.discarded = True
+        if session.queued is not None:
+            session.queued, self.running_item = None, None
+        self.navegador.liberar(session.worker)
+        session.worker.shutdown()
+        if session in self.background:
+            self.background.remove(session)
+
+    def _leave_current(self):
+        """Antes de mostrar outra sessão: a que está trabalhando continua em
+        segundo plano; a parada é encerrada (o histórico está gravado)."""
+        session = self.current
+        self.close_request_dialog()
+        if not session.busy:
+            self._discard(session)
+            return
+        self.background.append(session)
+        sid = session.worker.session_id
+        if sid and not any(e.session_id == sid for e in self.session_entries):
+            self.refresh_sessions()  # sessão nova: entra na árvore já enquanto trabalha
+
+    def _show(self, session):
+        """Põe a sessão na tela, sem mexer no que ela está fazendo."""
+        if session in self.background:
+            self.background.remove(session)
+        self.current = session
+        session.dirty.clear()
+        self.conv.Set([self._item_label(n) for n in range(len(self.items))])
+        self.queued_rows = []
+        self.refresh_queued_rows()
+        self._update_title()
+        self.set_status(self.state)
+
+    def switch_to(self, session):
+        """Vai para uma sessão que está aberta e diz o que ela está fazendo."""
+        if session is not self.current:
+            self._leave_current()
+            self._show(session)
+        if self.items:
+            self.conv.SetSelection(len(self.items) - 1)
+            self.conv.SetFocus()
+        else:
+            self.msg.SetFocus()
+        self.set_status(session_state.activity_text(session))
+        if session.request is not None:
+            self.open_request_dialog()  # o leitor de tela lê a janela da pergunta
+            return
+        if session.help_reason is not None:
+            session.help_reason = None
+            self.mostrar_navegador()
+            return
+        # Depois de o leitor de tela falar o item que recebeu o foco.
+        wx.CallLater(700, self._speak_activity, session)
+
+    def _speak_activity(self, session):
+        if self and session is self.current:
+            self.speaker.speak(session_state.activity_text(session))
+
+    def go_to(self, session):
+        sid = session.worker.session_id
+        if session is not self.current and not session.busy and sid:
+            self.resume_session(sid, session.session_cwd, session.session_title)
+        else:
+            self.switch_to(session)
+
+    def show_activity(self):
+        entries = [(s, s is self.current) for s in self.sessions_open() if s is not self.current or s.busy]
+        if not entries:
+            self.say("Nenhuma sessão com atividade em andamento.")
+            return
+        with ActivityDialog(self, entries) as dialog:
+            chosen = dialog.chosen() if dialog.ShowModal() == wx.ID_OK else None
+        if chosen is not None and not chosen.discarded:
+            self.go_to(chosen)
+
+    def _release(self, session):
+        """Sessão em segundo plano que terminou: fecha o processo para liberar memória."""
+        if self and not session.discarded and session is not self.current and not session.busy:
+            session.worker.release()
+
+    def _warn_same_folder(self, session):
+        key = subjects.folder_key(session.session_cwd)
+        other = next((s for s in self.sessions_open() if s is not session and s.working
+                      and subjects.folder_key(s.session_cwd) == key), None)
+        if other:
+            self.say(f"Atenção: a sessão {other.session_title} também está trabalhando nesta pasta. "
+                     "Uma pode alterar os arquivos da outra.")
+
     # ---------- eventos do worker (chegam de outra thread) ----------
 
-    def _post(self, name, **data):
-        wx.CallAfter(self._dispatch, name, data)
+    def _post(self, session, name, **data):
+        wx.CallAfter(self._dispatch, session, name, data)
 
-    def _dispatch(self, name, data):
-        if not self:
+    def _dispatch(self, session, name, data):
+        if not self or session.discarded:
             return
         handler = getattr(self, "ev_" + name, None)
         if handler:
-            handler(**data)
+            handler(session, **data)
 
-    def ev_status(self, text):
-        self.set_status(text)
+    def ev_status(self, session, text):
+        if session is self.current:
+            self.set_status(text)
 
-    def ev_busy(self, state, step=False):
-        if self.compacting and state == "Respondendo":
+    def ev_busy(self, session, state, step=False):
+        session.begin()
+        if step:
+            session.actions.append(state)
+        if session.compacting and state == "Respondendo":
             state = "Compactando a conversa"
-        self.set_state(state)
+        self._set_state(session, state)
+        if session is not self.current:
+            return  # em segundo plano não fala cada etapa
         # A pergunta tem fala própria. Cada ação de ferramenta (step) é falada,
         # mesmo repetida; os outros estados só quando mudam.
-        if (self.config.get("speak_steps") and (step or state != self.last_spoken_state)
+        if (self.config.get("speak_steps") and (step or state != session.last_spoken_state)
                 and state != "Aguardando sua resposta"):
-            self.last_spoken_state = state
+            session.last_spoken_state = state
             self.speaker.speak(state)
 
-    def ev_error(self, text):
-        self.set_status(text)
+    def ev_error(self, session, text):
         self.write_log("ERRO " + text)
+        if session is not self.current:
+            text = f"Sessão {session.session_title}: {text}"
+        self.set_status(text)
         if self.config.get("sound_done"):
             feedback.play("erro")
         if self.config.get("speak_steps"):
             self.speaker.speak(text)
 
-    def ev_context(self, session_id, tokens, max_tokens, percentage):
-        if session_id != self.worker.session_id:
+    def ev_context(self, session, session_id, tokens, max_tokens, percentage):
+        if session_id != session.worker.session_id:
             return
-        self.context = (tokens, percentage)
-        self.context_max = max_tokens
+        session.context = (tokens, percentage)
+        session.context_max = max_tokens
+        if session is not self.current:
+            return
         threshold = self.compact_threshold()
         if tokens < threshold:
             self.reminded_at = 0  # compactou ou é outra conversa: o próximo aviso volta a valer
@@ -1042,6 +1232,7 @@ class MainFrame(wx.Frame):
         self.skip_auto = True
         self.announce(formatting.context_text(*self.context) + ". Compactando a conversa automaticamente.")
         self.compacting = True
+        self.current.begin()
         self.set_state("Compactando a conversa")
         self.worker.send("/compact")
 
@@ -1061,7 +1252,7 @@ class MainFrame(wx.Frame):
         with MessageDialog(self, "Tamanho da conversa", text, label="Tamanho da conversa") as dialog:
             dialog.ShowModal()
 
-    def ev_rate_limit(self, status, utilization=None, resets_at=None, kind=None):
+    def ev_rate_limit(self, session, status, utilization=None, resets_at=None, kind=None):
         """O Claude Code informa cada janela (5 horas, semanal...) em eventos
         separados. Todas entram no rastreador, e só a mais próxima do fim gera
         aviso."""
@@ -1075,26 +1266,31 @@ class MainFrame(wx.Frame):
             self.write_log(text)
             self.announce(text)
 
-    def ev_log(self, text):
+    def ev_log(self, session, text):
         self.write_log(text)
 
-    def ev_session(self, session_id):
+    def ev_session(self, session, session_id):
         # O título é buscado quando o turno termina. Mensagens agendadas na
         # sessão nova, antes de ela ter id, passam a apontar para ela.
-        self.queue.bind_session(self.new_group, session_id)
-        self.refresh_queued_rows()
+        self.queue.bind_session(session.new_group, session_id)
+        if session is self.current:
+            self.refresh_queued_rows()
 
-    def ev_tool_file(self, turn, path):
-        files = self.turn_files.setdefault(turn, [])
+    def ev_tool_file(self, session, turn, path):
+        files = session.turn_files.setdefault(turn, [])
         if path not in files:
             files.append(path)
-        index = self.turn_items.get(turn)
+        index = session.turn_items.get(turn)
         if index is not None:
-            self.item_files[index] = files
-            self.dirty.add(index)
-            if not self.flush_pending:
-                self.flush_pending = True
-                wx.CallLater(800, self.flush)
+            session.item_files[index] = files
+            if session is self.current:
+                self._refresh_item(index)
+
+    def _refresh_item(self, index):
+        self.dirty.add(index)
+        if not self.flush_pending:
+            self.flush_pending = True
+            wx.CallLater(800, self.flush)
 
     def _links(self, index):
         role, text = self.items[index]
@@ -1104,22 +1300,21 @@ class MainFrame(wx.Frame):
         role, text = self.items[index]
         return formatting.item_label(role, index + 1, text, links.summary(self._links(index)))
 
-    def ev_assistant_text(self, turn, text):
-        self.new_answer = True
-        index = self.turn_items.get(turn)
+    def ev_assistant_text(self, session, turn, text):
+        session.new_answer = True
+        index = session.turn_items.get(turn)
         if index is None:
-            self.items.append(["assistant", text])
-            index = len(self.items) - 1
-            self.turn_items[turn] = index
-            if turn in self.turn_files:
-                self.item_files[index] = self.turn_files[turn]
-            self.conv.Insert(self._item_label(index), index)
+            session.items.append(["assistant", text])
+            index = len(session.items) - 1
+            session.turn_items[turn] = index
+            if turn in session.turn_files:
+                session.item_files[index] = session.turn_files[turn]
+            if session is self.current:
+                self.conv.Insert(self._item_label(index), index)
         else:
-            self.items[index][1] = text
-            self.dirty.add(index)
-            if not self.flush_pending:
-                self.flush_pending = True
-                wx.CallLater(800, self.flush)
+            session.items[index][1] = text
+            if session is self.current:
+                self._refresh_item(index)
 
     def flush(self):
         self.flush_pending = False
@@ -1128,36 +1323,46 @@ class MainFrame(wx.Frame):
             self.conv.SetString(index, self._item_label(index))
         self.dirty.clear()
 
-    def ev_done(self, state, session_id, error, cost=None):
-        self.flush()
-        self.last_spoken_state = None
+    def ev_done(self, session, state, session_id, error, cost=None):
+        here = session is self.current
+        if here:
+            self.flush()
+        session.last_spoken_state = None
+        session.end(error)
+        session.help_reason = None
+        self.navegador.liberar(session.worker)
         if error:
-            self.state = "Erro"
-            self._update_title()
-            self.set_status("Erro: " + error)
             self.write_log("ERRO " + error)
-            spoken = "Erro: " + error
             sound = "erro"
+            self._set_state(session, "Erro")
+            spoken = "Erro: " + error
         else:
-            self.set_state(state)
+            sound = "pronto"
+            self._set_state(session, state)
             spoken = state
+        if not here:
+            name = session.session_title
+            spoken = f"Sessão {name} deu erro: {error}" if error else f"Sessão {name} terminou."
+            self.set_status(spoken)
+        else:
+            if error:
+                self.set_status(spoken)
             # Só a resposta que acabou de chegar: a compactação e os comandos sem
             # resposta terminam com a anterior ainda no fim da lista.
-            if (self.config.get("speak_answer") and self.new_answer and not self.compacting
-                    and self.items and self.items[-1][0] == "assistant"):
-                spoken += ". " + markup.announce(self.items[-1][1])
-            sound = "pronto"
-        self.new_answer = False
+            elif (self.config.get("speak_answer") and session.new_answer and not session.compacting
+                    and session.items and session.items[-1][0] == "assistant"):
+                spoken += ". " + markup.announce(session.items[-1][1])
+        session.new_answer = False
         if self.config.get("sound_done"):
             feedback.play(sound)
         if self.config.get("speak_steps") or self.config.get("speak_answer"):
             self.speaker.speak(spoken)
-        if session_id and self.pending_title:
+        if session_id and session.pending_title:
             # Só agora o arquivo da sessão existe para receber o nome.
-            title, self.pending_title = self.pending_title, None
-            self._apply_rename(session_id, self.session_cwd, title, announce=False)
+            title, session.pending_title = session.pending_title, None
+            self._apply_rename(session_id, session.session_cwd, title, announce=False)
         elif session_id:
-            threading.Thread(target=self._fetch_title, args=(session_id,), daemon=True).start()
+            threading.Thread(target=self._fetch_title, args=(session, session_id), daemon=True).start()
         if session_id and not error:
             self._drop_rewind(session_id)  # a próxima mensagem já gravou o novo ramo
         if session_id and not any(e.session_id == session_id for e in self.session_entries):
@@ -1166,53 +1371,71 @@ class MainFrame(wx.Frame):
             ts = formatting.reset_timestamp(error, datetime.datetime.now().timestamp())
             if ts:
                 self.set_limit(ts)
-        if self.compacting:
-            self.compacting = False
-            if not error:
+        if session.compacting:
+            session.compacting = False
+            if not error and here:
                 self.announce("Conversa compactada. O Claude segue com um resumo do que foi feito até aqui.")
-        self._scheduled_done(error)
-        if self.config.get("compact_mode") == "auto":
+        self._scheduled_done(session, error)
+        if not here:
+            wx.CallLater(5000, self._release, session)  # dá tempo de medir a conversa
+        elif self.config.get("compact_mode") == "auto":
             wx.CallLater(2000, self.auto_compact)
 
-    def _fetch_title(self, session_id):
+    def _fetch_title(self, session, session_id):
         title = sessions.fetch_title(session_id)
         if title:
-            wx.CallAfter(self._set_title_if_current, session_id, title)
+            wx.CallAfter(self._set_title, session, session_id, title)
 
-    def _set_title_if_current(self, session_id, title):
-        if self and self.worker.session_id == session_id:
-            self.session_title = title
-            self._update_title()
+    def _set_title(self, session, session_id, title):
+        if self and not session.discarded and session.worker.session_id == session_id:
+            session.session_title = title
+            if session is self.current:
+                self._update_title()
 
-    def ev_request(self, request):
-        self.request = request
-        self.set_state("Aguardando sua resposta")
+    def ev_request(self, session, request):
+        session.begin()
+        session.request = request
+        self._set_state(session, "Aguardando sua resposta")
         active = self.IsActive()
         if self.config.get("sound_attention"):
             feedback.play("atencao")
-        self.open_request_dialog()
-        # Com a janela aberta em primeiro plano, o NVDA já lê a pergunta; falar
-        # junto atropelaria. Com o app em segundo plano o Windows pode não dar o
-        # foco à janela, então a fala continua.
-        if self.config.get("speak_steps") and not active:
-            self.speaker.speak("Pergunta do Claude, Alt+P. " + request.text[:400]
-                               + ". Opções: " + ", ".join(request.options), interrupt=True)
+        if session is not self.current:
+            # Não abre a janela sozinha, para não tirar o foco do que você está fazendo.
+            text = f"Sessão {session.session_title} precisa de você. Alt+P leva até ela."
+            self.set_status(text)
+            if self.config.get("speak_steps"):
+                self.speaker.speak(text, interrupt=True)
+        else:
+            self.open_request_dialog()
+            # Com a janela aberta em primeiro plano, o NVDA já lê a pergunta; falar
+            # junto atropelaria. Com o app em segundo plano o Windows pode não dar o
+            # foco à janela, então a fala continua.
+            if self.config.get("speak_steps") and not active:
+                self.speaker.speak("Pergunta do Claude, Alt+P. " + request.text[:400]
+                                   + ". Opções: " + ", ".join(request.options), interrupt=True)
         if not active:
             self.RequestUserAttention()
 
-    def ev_request_closed(self):
+    def ev_request_closed(self, session):
+        session.request = None
+        if session is not self.current:
+            return
         had_focus = self.request_dialog is not None
         self.close_request_dialog()
-        self.request = None
         if had_focus:
             wx.CallAfter(self.msg.SetFocus)
 
     def reopen_request(self):
-        """Alt+P: volta à pergunta pendente, se a janela foi fechada com Escape."""
-        if self.request is None:
+        """Alt+P: volta à pergunta pendente, se a janela foi fechada com Escape,
+        ou vai para a sessão em segundo plano que está esperando você."""
+        if self.request is not None:
+            self.open_request_dialog()
+            return
+        waiting = next((s for s in self.sessions_open() if s.waiting_you), None)
+        if waiting is None:
             self.announce("Nenhuma pergunta do Claude no momento.")
             return
-        self.open_request_dialog()
+        self.switch_to(waiting)
 
     def open_request_dialog(self):
         if self.request is None:
@@ -1296,14 +1519,18 @@ class MainFrame(wx.Frame):
         self.msg.SetValue("")
         self.send_text(text)
 
-    def send_text(self, text):
-        self.items.append(["user", text])
-        self.conv.Insert(self._item_label(len(self.items) - 1), len(self.items) - 1)
-        self.refresh_queued_rows()
-        if self.session_title == NEW_SESSION_TITLE and len(self.items) == 1:
-            self.session_title = formatting.one_line(text)[:60]
-        self.set_state("Respondendo")
-        self.worker.send(text)
+    def send_text(self, text, session=None):
+        session = session or self.current
+        session.items.append(["user", text])
+        if session is self.current:
+            self.conv.Insert(self._item_label(len(self.items) - 1), len(self.items) - 1)
+            self.refresh_queued_rows()
+        if session.session_title == NEW_SESSION_TITLE and len(session.items) == 1:
+            session.session_title = formatting.one_line(text)[:60]
+        self._warn_same_folder(session)
+        session.begin()
+        self._set_state(session, "Respondendo")
+        session.worker.send(text)
 
     def compact(self):
         """Ctrl+K: o /compact do Claude Code. Troca a conversa por um resumo,
@@ -1322,6 +1549,7 @@ class MainFrame(wx.Frame):
                 return
             instructions = formatting.one_line(dialog.GetValue())
         self.compacting = True
+        self.current.begin()
         self.set_state("Compactando a conversa")
         self.worker.send(("/compact " + instructions).strip())
 
@@ -1706,6 +1934,12 @@ class MainFrame(wx.Frame):
             self.say("Esta sessão está aberta, por isso não dá para movê-la. Abra outra sessão ou crie uma "
                      "nova com Ctrl+N e mova esta de lá.")
             return
+        other = self.other_session(entry.session_id)
+        if other is not None:
+            if other.busy:
+                self.say("Esta sessão está trabalhando, por isso não dá para movê-la agora.")
+                return
+            self._discard(other)
         here = subjects.folder_key(entry.cwd)
         groups = [g for g in subjects.group_sessions(self.session_entries) if g.key != here and g.cwd]
         choices = [f"{g.name} ({g.cwd})" if g.name != g.cwd else g.cwd for g in groups]
@@ -1884,46 +2118,66 @@ class MainFrame(wx.Frame):
         self.sess.PopupMenu(menu)
         menu.Destroy()
 
-    def resume_session(self, session_id, cwd, title, then=None):
-        """Retoma a sessão e carrega o histórico; `then` roda depois, com a
-        conversa já na lista (a fila usa para enviar a mensagem agendada)."""
-        self.worker.start_session(session_id, cwd or self.cwd)
-        self.session_title = title
-        self.session_cwd = cwd or self.cwd
-        self.pending_title = None
-        self.context, self.reminded_at = None, 0
-        self.request = None
-        self.load_items([])
+    def resume_session(self, session_id, cwd, title):
+        """Retoma a sessão e carrega o histórico. Se ela já está trabalhando no
+        CCA, só a mostra, sem interromper nada."""
+        open_one = self.other_session(session_id)
+        if open_one is None and self.worker.session_id == session_id:
+            open_one = self.current if self.current.busy else None
+        if open_one is not None and open_one.busy:
+            self.switch_to(open_one)
+            return
+        context = None
+        if open_one is not None:  # terminou em segundo plano: relê o que foi gravado
+            context = (open_one.context, open_one.context_max)
+            self._discard(open_one)
+        self._leave_current()
+        session = self._make_session(cwd or self.cwd, title)
+        if context:
+            session.context, session.context_max = context
+        session.worker.start_session(session_id, session.session_cwd)
+        self._show(session)
         self.set_state("Carregando histórico")
+        self._load_history(session, session_id, cwd)
 
+    def _load_history(self, session, session_id, cwd, then=None):
+        """`then` roda depois, com a conversa já carregada (a fila usa para
+        enviar a mensagem agendada)."""
         def work():
             try:
                 items, points, last, files = sessions.load_history_points(session_id, cwd or None)
                 error = None
             except Exception as exc:
                 items, last, files, error = [], None, {}, str(exc)
-            wx.CallAfter(self._history_loaded, session_id, items, error, then, last, files)
+            wx.CallAfter(self._history_loaded, session, session_id, items, error, then, last, files)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _history_loaded(self, session_id, items, error, then=None, last=None, files=None):
-        if not self or self.worker.session_id != session_id:
+    def _history_loaded(self, session, session_id, items, error, then=None, last=None, files=None):
+        if not self or session.discarded or session.worker.session_id != session_id:
             return
         point = (self.config.get("rewinds") or {}).get(session_id)
         if point and not error:
             if point.get("last") == last:
                 items = items[:point["keep"]]
-                self.worker.start_session(session_id, self.session_cwd, resume_at=point["at"])
+                session.worker.start_session(session_id, session.session_cwd, resume_at=point["at"])
             else:
                 self._drop_rewind(session_id)  # a sessão continuou em outro lugar
-        self.load_items(items, files)
-        self.set_state("Pronto")
+        here = session is self.current
+        if here:
+            self.load_items(items, files)
+        else:
+            session.items = [list(i) for i in items]
+            session.item_files = {i: f for i, f in (files or {}).items() if i < len(items)}
+        self._set_state(session, "Pronto")
         if error:
             self.set_status("Erro ao carregar histórico: " + error)
-        else:
+        elif here:
             self.set_status(f"Sessão retomada, {len(items)} mensagens.")
         if then:
             then()
+            return
+        if not here:
             return
         if self.items:
             self.conv.SetSelection(len(self.items) - 1)
@@ -1975,9 +2229,10 @@ class MainFrame(wx.Frame):
             self.set_status("Não consegui renomear a sessão: " + error)
             self.write_log("ERRO renomear " + error)
             return
-        if self.worker.session_id == session_id:
-            self.session_title = title
-            self._update_title()
+        for session in self.sessions_open():
+            if session.worker.session_id == session_id:
+                session.session_title = title
+        self._update_title()
         for item in self.queue.items:
             if item.session_id == session_id:
                 item.session_title = title
@@ -2017,15 +2272,10 @@ class MainFrame(wx.Frame):
             if cwd is None:
                 return
         cwd = cwd or self.cwd
-        self.worker.start_session(None, cwd)
-        self.session_title = NEW_SESSION_TITLE
-        self.session_cwd = cwd
-        self.new_group = group or uuid.uuid4().hex
-        self.pending_title = None
-        self.context, self.reminded_at = None, 0
-        self.request = None
-        self.load_items([])
-        self.set_state("Pronto")
+        self._leave_current()
+        session = self._make_session(cwd, group=group)
+        session.worker.start_session(None, cwd)
+        self._show(session)
         self.set_status("Nova sessão na pasta " + cwd)
         self.msg.SetFocus()
 
@@ -2142,32 +2392,42 @@ class MainFrame(wx.Frame):
             self.announce(f"Mensagens na fila: {len(self.queue)}. Saem {self._queue_when()}.")
 
     def check_queue(self):
-        """Chamada pelo relógio: com o limite renovado e o Claude livre, envia a
-        próxima mensagem da fila, na sessão em que ela foi escrita."""
+        """Chamada pelo relógio: com o limite renovado e a sessão livre, envia a
+        próxima mensagem da fila, na sessão em que ela foi escrita, sem tirar
+        você da sessão que está na tela."""
         if not self or self.running_item or not self.queue.items or self.limited():
             return
-        if self.state not in ("Pronto", "Erro") or self.request is not None:
+        item = self.queue.first()
+        session = next((s for s in self.sessions_open()
+                        if (s.worker.session_id == item.session_id if item.session_id
+                            else s.worker.session_id is None and s.new_group == item.group)), None)
+        if session is not None and (session.busy or session.state not in READY_STATES):
             return
         if self.limited_until:
             self.set_limit(None)  # já renovou
-        item = self.queue.first()
         self.running_item = item
         self.announce(f"Enviando mensagem agendada, {len(self.queue)} na fila.")
-        send = lambda: self.send_text(item.text)
-        if item.session_id and item.session_id == self.worker.session_id:
+        send = lambda: self.send_text(item.text, session)
+        if session is not None:
+            session.queued = item
             send()
-        elif item.session_id:
-            self.resume_session(item.session_id, item.cwd, item.session_title, then=send)
-        elif self.worker.session_id is None and item.group == self.new_group:
-            send()
+            return
+        session = self._make_session(item.cwd or self.cwd, item.session_title, item.group)
+        session.worker.start_session(item.session_id, session.session_cwd)
+        session.queued = item
+        self.background.append(session)
+        if item.session_id:
+            session.begin()
+            session.state = "Carregando histórico"
+            self._load_history(session, item.session_id, item.cwd, then=send)
         else:
-            self.new_session(item.cwd, item.group)
             send()
 
-    def _scheduled_done(self, error):
-        item, self.running_item = self.running_item, None
+    def _scheduled_done(self, session, error):
+        item, session.queued = session.queued, None
         if item is None:
             return
+        self.running_item = None
         if error and (self.limited() or "limit" in error.lower()):
             if not self.limited():
                 # Erro de limite sem horário: tenta de novo em alguns minutos
@@ -2183,8 +2443,8 @@ class MainFrame(wx.Frame):
             if queued is item:
                 self.queue.remove(index)
                 break
-        if item.session_id is None and self.worker.session_id:
-            self.queue.bind_session(item.group, self.worker.session_id)
+        if item.session_id is None and session.worker.session_id:
+            self.queue.bind_session(item.group, session.worker.session_id)
         self.update_awake()
         self.refresh_queued_rows()
         if self.queue.items:
@@ -2241,7 +2501,7 @@ class MainFrame(wx.Frame):
             # Próxima checagem automática daqui a uma hora, aconteça o que acontecer agora.
             wx.CallLater(updater.CHECK_EVERY_HOURS * 3600 * 1000, lambda: self and self.check_updates(False))
             # Não interrompe uma resposta em andamento; a da próxima hora pega.
-            if self.state != "Pronto":
+            if self.state != "Pronto" or any(s.busy for s in self.sessions_open()):
                 return
         if getattr(self, "_update_busy", False):
             return
@@ -2302,7 +2562,7 @@ class MainFrame(wx.Frame):
                 ask.Destroy()
 
     def download_update(self, release, app_dir):
-        if self.state != "Pronto":
+        if self.state != "Pronto" or any(s.busy for s in self.sessions_open()):
             self.announce("Espere a resposta terminar, ou interrompa, antes de atualizar.")
             return
         self.announce(f"Baixando a versão {release.version}…")
@@ -2350,9 +2610,20 @@ class MainFrame(wx.Frame):
         self.announce(f"{formatting.APP_NAME}, Claude Code Acessível, versão {formatting.VERSION}.")
 
     def on_close(self, event):
+        busy = [s.session_title for s in self.sessions_open() if s.busy]
+        if busy and event.CanVeto():
+            text = ("Há sessão trabalhando: " if len(busy) == 1 else "Há sessões trabalhando: ") + ", ".join(busy)
+            if wx.MessageBox(text + ". Fechar o CCA interrompe. Fechar mesmo assim?", "Fechar o CCA",
+                             wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING, self) != wx.YES:
+                event.Veto()
+                return
         self.queue_timer.Stop()
         scheduled.keep_awake(False)
-        self.worker.close()
+        closing = []
+        for session in self.sessions_open():
+            session.discarded = True
+            closing.append(session.worker.shutdown())
+        concurrent.futures.wait(closing, timeout=5)
         self.navegador.fechar()
         event.Skip()
 

@@ -146,6 +146,9 @@ def update_text(release, can_install):
         lines.append("Se você instalar, o app baixa o arquivo, confere o SHA-256, troca os arquivos do programa, "
                      "fecha e abre de novo já atualizado. Suas sessões, preferências e fila não são afetadas.")
         lines.append("Deseja baixar e instalar agora? Use Tab para chegar aos botões Sim e Não.")
+    elif not release.asset_url:
+        lines.append("Esta versão foi publicada sem o arquivo de atualização, por isso não dá para instalar daqui. "
+                     "Tente de novo mais tarde em Ajuda, Verificar atualizações, ou abra a página de download.")
     else:
         lines.append("Esta cópia é de desenvolvimento (tem pasta .git) e não se atualiza sozinha. Abra a página de "
                      "download ou use o git.")
@@ -590,7 +593,7 @@ class MainFrame(wx.Frame):
         self.session_entries = []
         self.request_dialog = None
         self.queue = scheduled.Queue()
-        self.running_item = None             # mensagem da fila em andamento
+        self.limit_told = False              # o "Ainda no limite" deste envio já foi falado
         self._update_offered = None          # versão nova já mostrada nesta abertura
         self.limit_tracker = limits.LimitTracker()
         self.limited_until = self.config.get("limit_resets_at") or None
@@ -1060,7 +1063,7 @@ class MainFrame(wx.Frame):
         """Encerra o Claude Code da sessão; o que ela ainda mandar é ignorado."""
         session.discarded = True
         if session.queued is not None:
-            session.queued, self.running_item = None, None
+            session.queued = None            # continua na fila e sai de novo
         self.navegador.liberar(session.worker)
         session.worker.shutdown()
         if session in self.background:
@@ -1647,19 +1650,27 @@ class MainFrame(wx.Frame):
         self.refresh_queued_rows()
 
     def refresh_queued_rows(self):
-        """As mensagens agendadas desta sessão aparecem no fim da conversa."""
+        """As mensagens agendadas desta sessão aparecem no fim da conversa.
+
+        Só mexe na lista se algo mudou: marcar de novo o item já marcado faz o
+        leitor de telas lê-lo, mesmo com o foco na caixa de mensagem."""
         selection = self.conv.GetSelection()
-        while self.conv.GetCount() > len(self.items):
-            self.conv.Delete(len(self.items))
         sid = self.worker.session_id
         self.queued_rows = [
-            q for q in self.queue.items if q is not self.running_item and (
+            q for q in self.queue.items if not self._sending(q) and (
                 (sid and q.session_id == sid) or (not sid and q.session_id is None and q.group == self.new_group))]
         when = self._queue_when()
-        for q in self.queued_rows:
-            self.conv.Append(formatting.queued_label(when, q.text))
+        labels = [formatting.queued_label(when, q.text) for q in self.queued_rows]
+        start = len(self.items)
+        if [self.conv.GetString(n) for n in range(start, self.conv.GetCount())] != labels:
+            while self.conv.GetCount() > start:
+                self.conv.Delete(start)
+            for label in labels:
+                self.conv.Append(label)
         if selection != wx.NOT_FOUND and self.conv.GetCount():
-            self.conv.SetSelection(min(selection, self.conv.GetCount() - 1))
+            wanted = min(selection, self.conv.GetCount() - 1)
+            if self.conv.GetSelection() != wanted:
+                self.conv.SetSelection(wanted)
 
     # ---------- menu de contexto das mensagens ----------
 
@@ -2391,22 +2402,47 @@ class MainFrame(wx.Frame):
         if self and self.queue.items:
             self.announce(f"Mensagens na fila: {len(self.queue)}. Saem {self._queue_when()}.")
 
+    def _sending(self, item):
+        """A mensagem da fila já foi enviada e espera a resposta."""
+        return any(s.queued is item for s in self.sessions_open())
+
+    def _session_for(self, item):
+        return next((s for s in self.sessions_open()
+                     if (s.worker.session_id == item.session_id if item.session_id
+                         else s.worker.session_id is None and s.new_group == item.group)), None)
+
     def check_queue(self):
-        """Chamada pelo relógio: com o limite renovado e a sessão livre, envia a
-        próxima mensagem da fila, na sessão em que ela foi escrita, sem tirar
-        você da sessão que está na tela."""
-        if not self or self.running_item or not self.queue.items or self.limited():
+        """Chamada pelo relógio: com o limite renovado, envia a próxima mensagem
+        de cada sessão livre, todas ao mesmo tempo, sem tirar você da sessão
+        que está na tela. Dentro da mesma sessão sai uma de cada vez, na ordem
+        da fila."""
+        if not self or not self.queue.items or self.limited():
             return
-        item = self.queue.first()
-        session = next((s for s in self.sessions_open()
-                        if (s.worker.session_id == item.session_id if item.session_id
-                            else s.worker.session_id is None and s.new_group == item.group)), None)
-        if session is not None and (session.busy or session.state not in READY_STATES):
+        seen, ready = set(), []
+        for item in self.queue.items:
+            key = item.session_id or item.group
+            if key in seen:
+                continue  # só a primeira de cada sessão
+            seen.add(key)
+            session = self._session_for(item)
+            if session is not None and (session.queued is not None or session.busy
+                                        or session.state not in READY_STATES):
+                continue  # as outras sessões não esperam por esta
+            ready.append((item, session))
+        if not ready:
             return
         if self.limited_until:
             self.set_limit(None)  # já renovou
-        self.running_item = item
-        self.announce(f"Enviando mensagem agendada, {len(self.queue)} na fila.")
+        self.limit_told = False
+        if len(ready) == 1:
+            self.announce(f"Enviando mensagem agendada, {len(self.queue)} na fila.")
+        else:
+            self.announce(f"Enviando mensagens agendadas em {len(ready)} sessões, "
+                          f"{len(self.queue)} na fila.")
+        for item, session in ready:
+            self._send_queued(item, session)
+
+    def _send_queued(self, item, session):
         send = lambda: self.send_text(item.text, session)
         if session is not None:
             session.queued = item
@@ -2427,7 +2463,6 @@ class MainFrame(wx.Frame):
         item, session.queued = session.queued, None
         if item is None:
             return
-        self.running_item = None
         if error and (self.limited() or "limit" in error.lower()):
             if not self.limited():
                 # Erro de limite sem horário: tenta de novo em alguns minutos
@@ -2435,8 +2470,10 @@ class MainFrame(wx.Frame):
                 now = datetime.datetime.now().timestamp()
                 self.set_limit(now + self.PROBE_SECONDS - scheduled.MARGIN_SECONDS)
                 self.limit_probed = now
-            self.announce("Ainda no limite. A mensagem continua na fila e sai "
-                          + self._queue_when() + ". Ctrl+Shift+F tenta de novo antes disso.")
+            if not self.limit_told:  # várias sessões podem voltar com o mesmo erro
+                self.limit_told = True
+                self.announce("Ainda no limite. O que não foi enviado continua na fila e sai "
+                              + self._queue_when() + ". Ctrl+Shift+F tenta de novo antes disso.")
             self.refresh_queued_rows()
             return
         for index, queued in enumerate(self.queue.items):

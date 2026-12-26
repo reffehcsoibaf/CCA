@@ -188,7 +188,53 @@ def test_fila_envia_na_sessao_dela_sem_tirar_voce_da_tela(janela):
     assert sessao.worker.enviadas == ["da fila"]
     assert [t for _, t in sessao.items] == ["antes", "feito", "da fila"]
     evento(sessao, "done", state="Pronto", session_id="s9", error=None)
-    assert not janela.queue.items and janela.running_item is None
+    assert not janela.queue.items and sessao.queued is None
+
+
+def test_fila_dispara_todas_as_sessoes_juntas_e_em_ordem_em_cada_uma(janela):
+    Item = app.scheduled.Item
+    for texto, sid in (("um", "s1"), ("um depois", "s1"), ("dois", "s2"), ("três", "s3")):
+        janela.queue.add(Item(texto, sid, r"C:\proj\c", sid))
+    janela.set_limit(time.time() + 3600)
+    janela.check_queue()
+    assert not janela.background  # ainda no limite
+    janela.falas.clear()
+    janela.release_limit()
+    pump(0.8)
+    sessoes = {s.worker.session_id: s for s in janela.background}
+    assert {sid: s.worker.enviadas for sid, s in sessoes.items()} == {
+        "s1": ["um"], "s2": ["dois"], "s3": ["três"]}
+    assert "Enviando mensagens agendadas em 3 sessões, 4 na fila." in janela.falas
+    janela.check_queue()  # o relógio não repete o que já saiu
+    assert sessoes["s2"].worker.enviadas == ["dois"]
+    evento(sessoes["s1"], "done", state="Pronto", session_id="s1", error=None)
+    pump(3.3)
+    assert sessoes["s1"].worker.enviadas == ["um", "um depois"]
+    assert [i.text for i in janela.queue.items] == ["um depois", "dois", "três"]
+
+
+def test_fila_ainda_no_limite_avisa_uma_vez_so(janela):
+    for sid in ("s1", "s2"):
+        janela.queue.add(app.scheduled.Item(sid, sid, r"C:\proj\c", sid))
+    janela.check_queue()
+    pump(0.6)
+    janela.falas.clear()
+    for sessao in list(janela.background):
+        evento(sessao, "done", state="Pronto", session_id=sessao.worker.session_id,
+               error="You've hit your limit")
+    assert sum("Ainda no limite" in f for f in janela.falas) == 1
+    assert len(janela.queue) == 2 and janela.limited()
+
+
+def test_sessao_ocupada_nao_segura_a_fila_das_outras(janela):
+    ocupada = trabalhando(janela)
+    janela.queue.add(app.scheduled.Item("espera", "s1", r"C:\proj\a", "faça algo"))
+    janela.queue.add(app.scheduled.Item("vai", "s2", r"C:\proj\c", "Outra"))
+    janela.check_queue()
+    pump(0.6)
+    assert ocupada.worker.enviadas == ["faça algo"]
+    (outra,) = janela.background
+    assert outra.worker.enviadas == ["vai"]
 
 
 def test_janela_de_andamento(janela):
@@ -258,3 +304,14 @@ def test_duas_sessoes_com_o_worker_de_verdade(janela, monkeypatch):
     janela.new_session(r"C:\proj\c")
     pump(0.3)
     assert FakeClient.instances[1].disconnected
+
+
+def test_enter_nao_marca_de_novo_o_item_da_conversa(janela, monkeypatch):
+    # Marcar de novo o mesmo item faz o NVDA lê-lo com o foco na caixa de mensagem.
+    janela.current.items = [["user", "antes"], ["assistant", "feito"]]
+    janela.conv.Set(["antes", "feito"])
+    janela.conv.SetSelection(1)
+    marcados = []
+    monkeypatch.setattr(janela.conv, "SetSelection", marcados.append)
+    janela.send_text("nova")
+    assert not marcados and janela.conv.GetSelection() == 1

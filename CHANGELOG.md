@@ -4,6 +4,14 @@ Versões no formato `ano.mês.dia.dígito` (o dígito começa em 0 e sobe se hou
 
 Cada versão é publicada como release no GitHub, sempre marcada como Latest. A tag e o título da release são o próprio número. O número também fica em `VERSION` no `formatting.py` e aparece no título da janela.
 
+## 2026.12.26.1
+
+A fila de mensagens agendadas agora dispara em todas as sessões ao mesmo tempo quando o limite volta. Antes saía uma mensagem de cada vez no app inteiro, e as outras sessões esperavam a primeira terminar de responder. Dentro de cada sessão as mensagens continuam saindo em ordem, e uma sessão ocupada ou esperando permissão não segura as demais.
+
+Corrigido: ao dar Enter, o leitor de telas não lê mais uma mensagem antiga da conversa. Isso acontecia quando havia um item marcado na lista; agora, depois do Enter, ele fala só as ações.
+
+Corrigido: quando a versão nova está publicada sem o arquivo de atualização, a janela agora diz isso, em vez de informar que a sua cópia é de desenvolvimento.
+
 ## 2026.12.26.0
 
 A fala automática agora funciona também com o Narrador do Windows. Sem o NVDA nem o JAWS rodando, as etapas, as perguntas, o "Pronto" e os demais avisos saem pelo aviso de acessibilidade do Windows, que o Narrador fala. Não precisa instalar nem configurar nada.

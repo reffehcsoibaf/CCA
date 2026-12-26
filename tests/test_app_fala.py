@@ -39,3 +39,10 @@ def test_compactacao_nao_repete_a_resposta():
     terminar(fake)
     assert "Resposta anterior." not in " ".join(falas)
     assert any(t.startswith("Conversa compactada") for t in falas)
+
+
+def test_update_text_says_why_it_cannot_install():
+    sem_arquivo = app.updater.Release("9999.1.1.0")
+    assert "sem o arquivo de atualização" in app.update_text(sem_arquivo, False)
+    com_arquivo = app.updater.Release("9999.1.1.0", asset_url="https://x/a.zip")
+    assert "pasta .git" in app.update_text(com_arquivo, False)

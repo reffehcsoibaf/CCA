@@ -1,4 +1,4 @@
-"""Fala pelo NVDA ou pelo JAWS e sons de aviso. Tudo é opcional: se nenhum
+"""Fala pelo NVDA, pelo JAWS ou pelo Narrador e sons de aviso. Tudo é opcional: se nenhum
 leitor de telas estiver rodando ou a biblioteca faltar, as funções simplesmente não fazem nada."""
 
 import math
@@ -19,13 +19,16 @@ _TONES = {
 
 
 class Speaker:
-    """Fala pelo leitor de telas que estiver ativo: NVDA ou JAWS. A escolha é
+    """Fala pelo leitor de telas que estiver ativo: NVDA ou JAWS e, sem nenhum dos
+    dois, pelo aviso de acessibilidade do Windows, que o Narrador fala. A escolha é
     refeita a cada fala, porque ele pode trocar de leitor com o app aberto, e o
     JAWS só aceita a conexão depois de estar rodando."""
 
-    _READERS = (("nvda", "NVDA"), ("jaws", "Jaws"))
+    # O Windows fica por último: o NVDA e o JAWS também ouvem o aviso e falariam duas vezes.
+    _READERS = (("nvda", "NVDA"), ("jaws", "Jaws"), ("windows", None))
 
-    def __init__(self):
+    def __init__(self, janela=None):
+        self._janela = janela  # janela principal, para o aviso de acessibilidade
         self._nvda = None  # mantido por compatibilidade com os testes
         self._outputs = {}
 
@@ -34,8 +37,13 @@ class Speaker:
             return self._outputs[module]
         out = None
         try:
-            mod = __import__("accessible_output2.outputs." + module, fromlist=["output_class"])
-            out = mod.output_class()
+            if module == "windows":
+                import fala_windows
+                out = fala_windows.Saida()
+                out.janela = self._janela
+            else:
+                mod = __import__("accessible_output2.outputs." + module, fromlist=["output_class"])
+                out = mod.output_class()
         except Exception:
             out = None  # leitor não instalado ou ainda fechado: tenta de novo depois
         if out is not None or module == "nvda":

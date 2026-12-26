@@ -4,6 +4,12 @@ Versões no formato `ano.mês.dia.dígito` (o dígito começa em 0 e sobe se hou
 
 Cada versão é publicada como release no GitHub, sempre marcada como Latest. A tag e o título da release são o próprio número. O número também fica em `VERSION` no `formatting.py` e aparece no título da janela.
 
+## 2026.12.26.0
+
+A fala automática agora funciona também com o Narrador do Windows. Sem o NVDA nem o JAWS rodando, as etapas, as perguntas, o "Pronto" e os demais avisos saem pelo aviso de acessibilidade do Windows, que o Narrador fala. Não precisa instalar nem configurar nada.
+
+O Narrador costuma falar esses avisos só com o CCA em primeiro plano; com outra janela na frente, os sons de aviso continuam. Com o NVDA ou o JAWS, nada muda.
+
 ## 2026.12.25.0
 
 Várias sessões ao mesmo tempo. Trocar de sessão, ou abrir uma nova com Ctrl+N, não interrompe mais a resposta em andamento: cada sessão tem o próprio Claude Code e continua trabalhando em segundo plano. Antes, a troca desconectava e a resposta se perdia.

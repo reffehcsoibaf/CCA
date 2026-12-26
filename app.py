@@ -578,7 +578,7 @@ class MainFrame(wx.Frame):
             self.config["compact_reminder"] = DEFAULTS["compact_reminder"]
         self.cwd = self.config.get("cwd") or os.path.expanduser("~")
         self.cli = find_cli()
-        self.speaker = feedback.Speaker()
+        self.speaker = feedback.Speaker(self.GetHandle())
         feedback.ensure_sounds()
         self.navegador = navegador.Navegador(
             os.path.join(os.path.dirname(sessions.config_path()), "navegador"),

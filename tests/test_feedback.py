@@ -1,5 +1,7 @@
 import wave
 
+import pytest
+
 import feedback
 
 
@@ -30,6 +32,41 @@ def test_speaker_uses_jaws_when_nvda_is_off(monkeypatch):
 
     nvda, jaws = Fake(False), Fake(True)
     s = feedback.Speaker()
-    monkeypatch.setattr(s, "_output", lambda module, cls: {"nvda": nvda, "jaws": jaws}[module])
+    monkeypatch.setattr(s, "_output", lambda module, cls: {"nvda": nvda, "jaws": jaws}.get(module))
     s.speak("Atenção: limite")
     assert jaws.said == ["Atenção: limite"] and not nvda.said
+
+
+def test_speaker_uses_windows_only_without_nvda_and_jaws(monkeypatch):
+    class Fake:
+        def __init__(self, active):
+            self.active, self.said = active, []
+
+        def is_active(self):
+            return self.active
+
+        def speak(self, text, interrupt=False):
+            self.said.append(text)
+
+    saidas = {"nvda": Fake(False), "jaws": Fake(False), "windows": Fake(True)}
+    s = feedback.Speaker()
+    monkeypatch.setattr(s, "_output", lambda module, cls: saidas[module])
+    s.speak("Pronto")
+    saidas["nvda"].active = True
+    s.speak("De novo")
+    assert saidas["windows"].said == ["Pronto"] and saidas["nvda"].said == ["De novo"]
+
+
+def test_windows_notification_on_hidden_window():
+    wx = pytest.importorskip("wx")
+    import fala_windows
+    app = wx.GetApp() or wx.App()
+    frame = wx.Frame(None)  # nunca é mostrada
+    saida = fala_windows.Saida()
+    saida.janela = frame.GetHandle()
+    saida.speak("Olá, atenção", interrupt=True)
+    saida.speak("Em fila")
+    assert list(saida._provedores) == [frame.GetHandle()]
+    frame.Destroy()
+    app.Yield()
+    assert not saida._provedores
